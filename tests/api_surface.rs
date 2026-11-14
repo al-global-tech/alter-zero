@@ -74,6 +74,7 @@ use alter_zero::app::{
     Side,
     Still,
     mascot_motion,
+    mascot_motion_noticing,
     MOTION_ACT_EARLIEST,
     MOTION_ACT_LATEST,
     MOTION_BAR,

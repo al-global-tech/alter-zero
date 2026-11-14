@@ -19,20 +19,27 @@ release heading when a version is cut.
   banner moves: about a second in it greets (a glint of light, the move its
   description names, a blink), and from then on it does something different
   every few seconds, a move of its body and a look of its eyes by turns. It
-  hops, waves an arm and winks, throws its arms up, patters its feet,
-  glows; it glances about, crosses its eyes, and dozes off only to start
-  awake. Each of the six has moves of its own besides: the crest flares its
-  frill and ripples it, the bloom swells and wobbles, the sprout sways its
-  leaf and unfurls two more, the twin flicks its ears and splays them, the
-  skitterer skitters and scuttles sideways, the gem spins edge-on and
-  flashes. The moves are dealt like a shuffled deck, so a mascot goes
-  through everything it can do before any of it comes round again, and it
-  seldom just blinks. The first message settles it at rest for good,
-  `/clear` wakes it again, and quitting never leaves it mid-move in your
-  terminal. Between moves the app writes nothing at all. The `/mascot`
-  picker's preview moves too, so walking the list shows what each mascot
-  does. **Mascot animation** in `/settings` turns it off for a directory,
-  and `ALTER_ZERO_MASCOT_ANIMATION=0` for a run (`docs/mascot-motion.md`).
+  hops, bounces with its eyes squeezed shut, dances from side to side, leans
+  out to peek, wiggles, waves an arm and winks, throws its arms up, patters
+  and taps its feet, glows; it glances about, stares off to one side,
+  squints, looks puzzled, crosses its eyes, and — once it has idled a while
+  — dozes off only to start awake. Each of the six has moves of its own
+  besides: the crest ruffles and flares its frill, ripples it and ducks it,
+  the bloom swells, wobbles, seesaws its arms and tucks them in shyly, the
+  sprout sways its leaf, unfurls two more and grows from a bud, the twin
+  flicks, wiggles, sways and droops its ears, the skitterer skitters, sends
+  a wave down its legs and stretches them, and the gem spins, rocks, pulses
+  and twinkles in its corners. The moves are dealt like a shuffled deck, so
+  a mascot goes through everything it can do before any of it comes round
+  again, and it seldom just blinks. Start typing and it notices you: its
+  eyes go wide and it hops for joy. Choosing a mascot in `/mascot` has the
+  new one say hello in the banner straight away. The first message settles
+  it at rest for good, `/clear` wakes it again, and quitting never leaves it
+  mid-move in your terminal. Between moves the app writes nothing at all.
+  The `/mascot` picker's preview moves too, so walking the list shows what
+  each mascot does. **Mascot animation** in `/settings` turns it off for a
+  directory, and `ALTER_ZERO_MASCOT_ANIMATION=0` for a run
+  (`docs/mascot-motion.md`).
 
 ### Fixed
 

@@ -805,8 +805,8 @@ fn the_preview_wears_the_highlighted_mascots_motion() {
         app.set_pulse(signature_time(Mascot::Crest));
         let moved = texts(&app, width);
         assert!(
-            moved.iter().any(|row| row.contains("▄▄▄▄▄▄▄")),
-            "the frill is down: {moved:#?}"
+            moved.iter().any(|row| row.contains("▟▄▟▄▙▄▙")),
+            "the frill ruffles: {moved:#?}"
         );
         assert!(
             !moved.iter().any(|row| row.contains("▙▄▙▄▟▄▟")),

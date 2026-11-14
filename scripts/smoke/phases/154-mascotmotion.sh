@@ -21,13 +21,15 @@ smoke_begin
 #     thirty frames a second shimmers the cursor and eats a selection).
 #     The windows are timed against the mascot's own schedule, which is why
 #     the phase is tagged `serial`;
+#   - typing into the empty composer catches its eye: it reacts at once,
+#     eyes wide and then a glad bounce, whatever its schedule was about;
 #   - the first message freezes it AT REST, in the very frame that commits
 #     the message — colours included, since the greeting opens on a glint —
 #     and it never moves again, on screen or in scrollback;
 #   - /clear brings back a fresh banner that greets again;
 #   - quitting mid-motion leaves the resting art in the terminal;
 #   - the /mascot picker's preview moves too, greeting as a mascot is
-#     highlighted;
+#     highlighted, and choosing one has the banner greet with it;
 #   - ALTER_ZERO_MASCOT_ANIMATION=0 (what every other phase runs under) and
 #     the /settings row still it entirely.
 #
@@ -176,43 +178,43 @@ fi
 expect_has "$greeting" -F "Alter Zero (v" "the banner's title left its row mid-move"
 expect_has "$greeting" -F "/ commands  @ files  ? shortcuts" "the banner's hint left its row mid-move"
 
-# The greeting is over 2.5s after the first frame and the next act starts no
-# sooner than 5.7s after it. From 3.0s to 4.5s after the launch: nothing. A
-# frame chain (the status line's 32ms one) would draw ~45 frames there.
+# The greeting is over 2.8s after the first frame and the next act starts no
+# sooner than 4.7s after it. From 3.0s to 4.2s after the launch: nothing. A
+# frame chain (the status line's 32ms one) would draw ~37 frames there.
 sleep_until $((launched + 3000000000))
-rest_frames="$(pane_frames "$S154" 1.5)"
-note "frames drawn over 1.5s between two acts: $rest_frames"
+rest_frames="$(pane_frames "$S154" 1.2)"
+note "frames drawn over 1.2s between two acts: $rest_frames"
 if [ "$rest_frames" -gt 2 ]; then
-	fail "the idle banner keeps a frame chain running between its acts ($rest_frames frames in 1.5s)"
+	fail "the idle banner keeps a frame chain running between its acts ($rest_frames frames in 1.2s)"
 fi
 resting="$(pane "$S154")"
 at_rest "$resting" || {
 	dump "between acts" "$resting"
 	fail "the mascot is not at rest between its acts"
 }
-# …and the schedule goes on: one act a bar (4.8s), a move and a look by
+# …and the schedule goes on: one act a bar (4.0s), a move and a look by
 # turns. The bar after the greeting plays a MOVE — the body or the light on
-# it, never just the eyes — somewhere between 5.7s and 8.7s after the first
+# it, never just the eyes — somewhere between 4.7s and 7.3s after the first
 # frame, on any seed: the frill or the feet change, in glyph or in colour.
 note "what follows the greeting is a move of the body, not another blink"
-if first_move="$(changes_until $((launched + 8800000000)) "$S154" body_of)"; then
+if first_move="$(changes_until $((launched + 7600000000)) "$S154" body_of)"; then
 	dump "the first move, caught (a move of the light shows as the resting art)" "$(art_of "$first_move")"
 else
 	dump "the banner at the end of the bar" "$(art_of "$first_move")"
 	fail "the bar after the greeting moved nothing but the eyes (or nothing at all)"
 fi
-# …and the bar after that is the eyes' turn: a look, 10.5–13.5s in. (The
-# move is over 8.7s in at the latest, and a hop moves the face row too, so
+# …and the bar after that is the eyes' turn: a look, 8.7–11.3s in. (The
+# move is over 7.3s in at the latest, and a hop moves the face row too, so
 # the wait for the eyes starts once it must be.)
 note "then the eyes get their turn"
-sleep_until $((launched + 8900000000))
-if look="$(changes_until $((launched + 13900000000)) "$S154" face_of)"; then
+sleep_until $((launched + 7400000000))
+if look="$(changes_until $((launched + 11600000000)) "$S154" face_of)"; then
 	dump "the first look, caught" "$(art_of "$look")"
 else
 	fail "the second bar after the greeting never moved the eyes"
 fi
-# Over a longer idle that is an act every 3.0–6.6s, a couple of dozen frames
-# at most — where a chain draws ~190 in 6s.
+# Over a longer idle that is an act every 2.7–5.3s, a few dozen frames at
+# most — where a chain draws ~190 in 6s.
 idle_frames="$(pane_frames "$S154" 6)"
 note "frames drawn over 6s of idling: $idle_frames"
 if [ "$idle_frames" -gt 60 ]; then
@@ -220,20 +222,57 @@ if [ "$idle_frames" -gt 60 ]; then
 fi
 tmux kill-session -t "$S154" 2>/dev/null
 
+# ---- it notices the user start typing ------------------------------------
+note "typing into the empty composer catches the mascot's eye"
+launch "$S154" 80 24 "$MOTION_ON"
+launched="$(date +%s%N)"
+# Typed once the greeting is over and before the next act can start, so what
+# moves is the reaction: eyes wide at once, then a bounce with them shut.
+WIDE_FACE="▝▜▂███▂▛▘"
+GLAD_FACE="▗███████▖"
+sleep_until $((launched + 3000000000))
+type_text "$S154" "h"
+typed="$(date +%s%N)"
+noticed="" glad=""
+while [ "$(date +%s%N)" -lt $((typed + 2000000000)) ]; do
+	art="$(pane "$S154" | head -3)"
+	if [ -z "$noticed" ] && has "$art" -F -- "$WIDE_FACE"; then
+		noticed="$(($(date +%s%N) - typed))"
+	fi
+	if [ -n "$noticed" ] && has "$art" -F -- "$GLAD_FACE"; then
+		glad="$art"
+		break
+	fi
+	sleep 0.02
+done
+[ -n "$noticed" ] || fail "the mascot never noticed the typing (no wide eyes within 2s)"
+note "its eyes went wide $((noticed / 1000000))ms after the key"
+if [ "$noticed" -gt 700000000 ]; then
+	fail "the mascot took $((noticed / 1000000))ms to notice the typing"
+fi
+if [ -n "$glad" ]; then
+	dump "the glad bounce, caught" "$glad"
+else
+	fail "after its eyes went wide the mascot never bounced"
+fi
+expect_has "$(pane "$S154")" -E "^❯ h" "the typed character is not in the composer"
+tmux kill-session -t "$S154" 2>/dev/null
+
 # ---- the first cell freezes it at rest ----------------------------------
 note "the first message settles the banner at rest, colours and all"
 launch "$S154" 80 30 "$MOTION_ON"
 type_text "$S154" "hello"
-# Enter lands inside the greeting's glint (0.7–1.2s after the first frame).
-sleep 0.7
+# Enter lands while the mascot is still reacting to the typing — its eyes
+# wide, or mid-bounce — or in its greeting's glint.
+sleep 0.4
 lit="$(banner_cells "$S154")"
 keys "$S154" Enter
 sleep 0.15
 after_enter="$(banner_cells "$S154" -S -200)"
 if [ "$lit" = "$REST_CELLS" ]; then
-	note "(the Enter missed the glint this run — the check below still holds)"
+	note "(the Enter missed the motion this run — the check below still holds)"
 else
-	note "the Enter landed mid-glint"
+	note "the Enter landed mid-move"
 fi
 if [ "$after_enter" != "$REST_CELLS" ]; then
 	echo "==== Phase 154: the banner after the first message ===="
@@ -298,13 +337,13 @@ sleep 0.2
 keys "$S154" Down Down Down Down
 picker_open="$(wait_pane 5 "$S154" -F "→ skiter")" || fail "the picker did not open on skiter"
 dump "the picker on skiter" "$picker_open"
-# Skiter's legs trade places (` ▝▝▘ ▝▘▘`) in its signature, and its eyes
-# shut (`▗▟█████▙▖`) in the blink that follows.
+# Skiter's legs skitter half a cell either way (`▝▝ ▘▝ ▘▘`) in its
+# signature, and its eyes shut (`▗▟█████▙▖`) in the blink that follows.
 preview_moved=""
 deadline=$(($(date +%s%N) + 4 * 1000000000))
 while [ "$(date +%s%N)" -lt "$deadline" ]; do
 	page="$(pane "$S154")"
-	if has "$page" -F -- " ▝▝▘ ▝▘▘" || has "$page" -F -- "▗▟█████▙▖"; then
+	if has "$page" -F -- "▝▝ ▘▝ ▘▘" || has "$page" -F -- "▗▟█████▙▖"; then
 		preview_moved="$page"
 		break
 	fi
@@ -348,4 +387,37 @@ if ! grep -q '"mascot_animation": *false' "$SMOKE_CFG/settings.json" 2>/dev/null
 	cat "$SMOKE_CFG/settings.json" 2>/dev/null
 	fail "settings.json does not record the stilled mascot for this directory"
 fi
+tmux kill-session -t "$S154" 2>/dev/null
+
+# ---- choosing a mascot greets with it ---------------------------------------
+note "choosing a mascot in /mascot has the banner greet with it"
+launch "$S154" 80 30 "$MOTION_ON"
+sleep 2.8
+type_text "$S154" "/mascot"
+sleep 0.3
+keys "$S154" Enter
+sleep 0.2
+keys "$S154" Down
+wait_pane 5 "$S154" -F "→ bloom" >/dev/null || fail "the picker did not move onto bloom"
+keys "$S154" Enter
+# The bloom's greeting swells its head to the block's full width — its
+# signature, the same on every seed — a second or so after it is chosen.
+swelled=""
+deadline=$(($(date +%s%N) + 4 * 1000000000))
+while [ "$(date +%s%N)" -lt "$deadline" ]; do
+	art="$(pane "$S154" | head -3)"
+	if has "$art" -F -- "▄███████▄"; then
+		swelled="$art"
+		break
+	fi
+	sleep 0.02
+done
+if [ -n "$swelled" ]; then
+	dump "the chosen bloom, greeting" "$swelled"
+else
+	dump "the banner after the choice" "$(pane "$S154" | head -4)"
+	fail "the chosen mascot did not greet in the banner"
+fi
+rested="$(wait_pane 5 "$S154" -F "▀█▄███▄█▀")" || fail "the banner did not settle on the bloom"
+expect_eq "$(printf '%s\n' "$rested" | grep -cF "Alter Zero (v")" "1" "the banner is not on screen exactly once after the choice"
 tmux kill-session -t "$S154" 2>/dev/null

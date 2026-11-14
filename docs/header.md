@@ -17,8 +17,9 @@ Code's welcome banner.
 
 - **Mascot** — the selected mascot's art (crest by default, switched with
   `/mascot`) — which **moves** until the conversation starts: it greets at
-  launch, then hops, waves, winks and stirs, painted over these rows in place
-  (`docs/mascot-motion.md`) — drawn flush-left and coloured with a left-to-right
+  launch, then hops, dances, peeks, waves, winks and stirs, and notices you
+  start typing, painted over these rows in place (`docs/mascot-motion.md`) —
+  drawn flush-left and coloured with a left-to-right
   **accent → link gradient** (the theme's own two accents — Catppuccin
   Mocha's sky `#89DCEB` → blue `#89B4FA` by default, One Dark's `#56B6C2` →
   `#61AFEF` under `/theme onedark`; `docs/theme.md`) keyed by display column

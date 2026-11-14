@@ -49,8 +49,9 @@
 //! mascot moves until the conversation starts (`docs/mascot-motion.md`), so
 //! a frame may carry the banner's rows for the moment and they are painted
 //! over the committed ones in place — diffed, inside the frame's
-//! synchronized update, and always at rest before the screen scrolls, so a
-//! row that reaches the terminal's scrollback is never mid-move.
+//! synchronized update, put at rest before the screen scrolls, so a row that
+//! reaches the terminal's scrollback is never mid-move, and posed again once
+//! the frame's scrolls are done.
 //!
 //! [`draw`]: InlineViewport::draw
 //! [`reflow`]: InlineViewport::reflow
@@ -524,9 +525,10 @@ impl InlineViewport {
     /// `banner` is the startup banner's rows **for this frame** — its mascot
     /// mid-blink, say (`ui::banner_motion_lines`) — or `None` for the banner
     /// as it was committed. While the banner is still on the screen they are
-    /// painted over it in place, diffed, in this same update; a frame that
-    /// scrolls the screen paints the committed rows whatever it was handed,
-    /// so nothing mid-move ever reaches scrollback (`docs/mascot-motion.md`).
+    /// painted over it in place, diffed, in this same update — at rest while
+    /// a flush or the region's growth scrolls the screen, so nothing mid-move
+    /// ever reaches scrollback, and in this pose once the screen is still
+    /// (`docs/mascot-motion.md`).
     ///
     /// [`enter_overlay`]: InlineViewport::enter_overlay
     /// [`insert_before`]: InlineViewport::insert_before
@@ -571,9 +573,9 @@ impl InlineViewport {
     }
 
     /// The body of one inline frame, bracketed by [`draw`]'s synchronized update:
-    /// paint the banner's rows for the frame, flush the pending scrollback
-    /// lines, re-pin the viewport to `height`, render and paint the live
-    /// region. Returns the painted buffer for `prev`.
+    /// flush the pending scrollback lines, re-pin the viewport to `height`,
+    /// render and paint the live region, and paint the banner's rows for the
+    /// frame. Returns the painted buffer for `prev`.
     ///
     /// [`draw`]: InlineViewport::draw
     fn paint_live(
@@ -599,16 +601,6 @@ impl InlineViewport {
         if flushing {
             self.view.height = height;
         }
-        // The banner first, while its rows are where the seat says they are
-        // — and **at rest** if this frame is about to move the screen (a
-        // flush, or a region growing past the bottom): a scroll is one-way,
-        // and a row that reaches the terminal's scrollback mid-blink would
-        // stay that way. The first cell's own frame is such a frame, which
-        // is how the banner settles before it becomes history
-        // (`docs/mascot-motion.md`).
-        let moves = flushing
-            || ui::repin(self.view.y, self.view.height, height, self.screen.height).scroll_up > 0;
-        self.paint_banner(if moves { None } else { banner })?;
         self.flush_pending()?;
         let repin = ui::repin(self.view.y, self.view.height, height, self.screen.height);
         // A tool-permission prompt grows by this same rule — the chat above
@@ -629,13 +621,15 @@ impl InlineViewport {
         let mut buf = Buffer::empty(self.view);
         render(self.view, &mut buf);
         self.images.stamp(&mut buf);
-        self.paint_frame(&buf, &repin, height, app)?;
+        self.paint_frame(&buf, &repin, height, banner, app)?;
         Ok(buf)
     }
 
     /// Paint one already-rendered frame `buf` to the backend: scroll as `repin`
     /// says, emit the cells **over whatever the rows hold**, blank the rows the
-    /// previous region left below the new one, and place the cursor. Split out
+    /// previous region left below the new one, paint the banner's rows for
+    /// the frame (`banner`, the resting art for `None`) now that the screen
+    /// has stopped moving, and place the cursor. Split out
     /// so [`draw`] can bracket exactly this work in a synchronized update. When
     /// the region sat still (no scroll, no vacated rows, same rect as last
     /// frame) only the cells that **changed** since `prev` are sent — a
@@ -663,6 +657,7 @@ impl InlineViewport {
         buf: &Buffer,
         repin: &ui::Repin,
         height: u16,
+        banner: Option<Vec<Line<'static>>>,
         app: &App,
     ) -> io::Result<()> {
         self.scroll_up(repin.scroll_up)?;
@@ -691,6 +686,12 @@ impl InlineViewport {
         // `set_view_height` re-syncs it between paints for the flush plan)
         // and the next frame's stale-row clear above.
         self.painted_bottom = bottom;
+        // The banner last, where every scroll of this frame has carried its
+        // seat — at rest while the screen moved (`scroll_up`), and in the
+        // frame's pose again before anything is presented, so a scroll never
+        // freezes the mascot mid-act until its next pose
+        // (`docs/mascot-motion.md`).
+        self.paint_banner(banner)?;
         let (x, y) = ui::cursor_position(self.view, app);
         self.backend.set_cursor_position(Position::new(x, y))?;
         // Re-show the cursor at its final prompt seat, undoing the frame-start
@@ -805,8 +806,10 @@ impl InlineViewport {
         Ok(())
     }
 
-    /// Put the banner back as it was committed — what [`restore`] does on
-    /// the way out, so quitting mid-blink leaves the resting art behind.
+    /// Put the banner back as it was committed — what every scroll does
+    /// before it moves the screen ([`scroll_up`](Self::scroll_up)), and what
+    /// [`restore`] does on the way out, so quitting mid-blink leaves the
+    /// resting art behind.
     ///
     /// [`restore`]: InlineViewport::restore
     fn settle_banner(&mut self) -> io::Result<()> {
@@ -1090,7 +1093,7 @@ impl InlineViewport {
         let mut buf = Buffer::empty(self.view);
         render(self.view, &mut buf);
         self.images.stamp(&mut buf);
-        self.paint_frame(&buf, &repin, height, app)?;
+        self.paint_frame(&buf, &repin, height, None, app)?;
         Ok(buf)
     }
 
@@ -1422,8 +1425,16 @@ impl InlineViewport {
     /// Everything painted moves up with them, the last painted region's
     /// bottom and the banner's seat included — both are screen rows, so they
     /// are carried here, at the one place the screen scrolls.
+    ///
+    /// A posed banner is put **at rest** first: a scroll is one-way, and a
+    /// row that reaches the terminal's scrollback mid-blink would stay that
+    /// way. The frame paints the pose back once the screen has stopped
+    /// moving ([`paint_frame`](Self::paint_frame)); the first cell's own
+    /// frame paints none, which is how the banner settles before it becomes
+    /// history (`docs/mascot-motion.md`).
     fn scroll_up(&mut self, n: u16) -> io::Result<()> {
         if n > 0 {
+            self.settle_banner()?;
             self.backend
                 .set_cursor_position(Position::new(0, self.screen.height.saturating_sub(1)))?;
             self.backend.append_lines(n)?;
@@ -2039,25 +2050,54 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_that_commits_paints_the_banner_at_rest_first() {
-        // The first cell's own frame: the clock still says mid-move, but the
-        // row is about to become history, and history does not blink.
+    fn a_scroll_puts_a_posed_banner_at_rest_before_it_moves() {
+        // A scroll is one-way: a row that reaches the terminal's scrollback
+        // mid-blink would stay that way. So the one place the screen scrolls
+        // rests the banner first, and carries its seat up.
+        let mut term = seated();
+        term.draw(4, Some(rows(&POSE)), |_, _| {}, &App::new())
+            .expect("drawn");
+        term.scroll_up(1).expect("scrolled");
+        assert_eq!(seat(&term).shown, seat(&term).rest);
+        assert_eq!(seat(&term).rest.area.y, 2);
+    }
+
+    #[test]
+    fn a_frame_that_commits_keeps_the_banner_posed() {
+        // A notice card committed under the banner while it moves: the commit
+        // took the row under the spacer, the region one row down to the
+        // bottom of the screen — nothing scrolled, so the pose stays.
         let mut term = seated();
         let app = App::new();
         term.draw(4, Some(rows(&POSE)), |_, _| {}, &app)
             .expect("drawn");
-        term.insert_before(rows(&["the first cell"]));
+        term.insert_before(rows(&["a notice card"]));
         term.draw(4, Some(rows(&POSE)), |_, _| {}, &app)
             .expect("drawn");
-        assert_eq!(seat(&term).shown, seat(&term).rest);
-        // The commit took the row under the spacer, the region one row down
-        // to the bottom of the screen: nothing scrolled, so the seat holds.
         assert_eq!(seat(&term).rest.area.y, 3);
         assert_eq!(term.view_top(), 8);
+        assert_eq!(text_row(&seat(&term).shown, 4), "ART 2");
     }
 
     #[test]
-    fn a_region_growing_past_the_bottom_rests_the_banner_and_carries_its_seat() {
+    fn a_commit_that_scrolls_poses_the_banner_again_in_the_same_frame() {
+        // Two lines from row 7 push the four-row region one past the bottom:
+        // the screen scrolls one, the banner up with it — at rest while it
+        // moves, and posed again before the frame ends, so a scroll never
+        // freezes the mascot mid-act until its next pose.
+        let mut term = seated();
+        let app = App::new();
+        term.draw(4, Some(rows(&POSE)), |_, _| {}, &app)
+            .expect("drawn");
+        term.insert_before(rows(&["one", "two"]));
+        term.draw(4, Some(rows(&POSE)), |_, _| {}, &app)
+            .expect("drawn");
+        assert_eq!(seat(&term).rest.area.y, 2, "carried up with the screen");
+        assert_eq!(text_row(&seat(&term).shown, 3), "ART 2");
+    }
+
+    #[test]
+    fn a_region_growing_past_the_bottom_carries_the_seat_and_keeps_the_pose() {
         let mut term = seated();
         let app = App::new();
         term.draw(4, Some(rows(&POSE)), |_, _| {}, &app)
@@ -2065,15 +2105,7 @@ mod tests {
         // Six rows from row 7 overflow the twelve-row screen by one.
         term.draw(6, Some(rows(&POSE)), |_, _| {}, &app)
             .expect("drawn");
-        assert_eq!(
-            seat(&term).shown,
-            seat(&term).rest,
-            "at rest before it moves"
-        );
         assert_eq!(seat(&term).rest.area.y, 2, "carried up with the screen");
-        // Once the screen has stopped moving the pose is back.
-        term.draw(6, Some(rows(&POSE)), |_, _| {}, &app)
-            .expect("drawn");
         assert_eq!(text_row(&seat(&term).shown, 3), "ART 2");
     }
 

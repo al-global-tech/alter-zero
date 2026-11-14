@@ -100,7 +100,7 @@ pub use self::look::{Look, LookFile, MascotFile, SpinnerFile};
 pub use self::mascot::{Mascot, MascotPicker, MascotRow};
 pub use self::mascot_motion::{
     Gesture, MOTION_ACT_EARLIEST, MOTION_ACT_LATEST, MOTION_BAR, MOTION_GREETING_DELAY,
-    MascotMotion, MascotPose, Side, Still, mascot_motion,
+    MascotMotion, MascotPose, Side, Still, mascot_motion, mascot_motion_noticing,
 };
 pub use self::mcp_menu::{McpAuthView, McpMenu, McpPage, McpServerAction, server_actions};
 pub use self::model_picker::{ModelFetchError, ModelLoad, ModelPicker};
@@ -583,6 +583,14 @@ pub struct App {
     /// until a frame latches it ([`set_pulse`](Self::set_pulse)), and again
     /// after `/clear`, whose fresh banner greets from the top.
     banner_epoch: Option<Duration>,
+    /// The frame-clock reading at which the banner's mascot last noticed the
+    /// user start typing ([`banner_motion`](Self::banner_motion)). `None`
+    /// until it has, and again after `/clear` and a new mascot, which greet
+    /// instead.
+    banner_noticed: Option<Duration>,
+    /// Whether the composer held text at the last frame — how typing that
+    /// begins is told from typing that goes on.
+    composer_had_text: bool,
     /// The open inline `/spinner` picker; `None` when closed. The ninth
     /// composer-replacing picker, the [`mascot_picker`](Self::mascot_picker)'s
     /// twin over the spinner-style catalog — a **live** page whose every row
@@ -1310,7 +1318,7 @@ impl App {
         self.history_generation += 1;
         // The banner comes back fresh, so its mascot greets from the top on
         // the next frame (docs/mascot-motion.md).
-        self.banner_epoch = None;
+        self.restart_banner_motion();
         // The group's calls went with the history they were held in.
         self.drop_tool_group();
         // A cleared slate holds no tasks — the boundary resets the shared

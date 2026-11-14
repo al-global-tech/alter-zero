@@ -18,7 +18,10 @@
 //! in a solid face, so an eye's states are the block glyphs that reshape the
 //! hole (`▄` open, `▆` half-lidded, `█` shut, `▟`/`▙` looking left/right,
 //! `▂` wide): one choreography of blinks, winks and glances serves every
-//! mascot, and each mascot's own tables hold only what its body does.
+//! mascot, and each mascot's own tables hold only what its body does. A move
+//! of the whole body — a bounce, a lean, a dance step — is the resting art
+//! with every half cell moved together, which the quadrant glyphs draw
+//! exactly; a move only one body makes is a [`Trick`].
 
 use super::*;
 
@@ -26,18 +29,18 @@ use super::*;
 type Art = &'static [&'static str];
 
 /// One bar of the schedule, in milliseconds — see [`MOTION_BAR`].
-const BAR_MS: u64 = 4_800;
+const BAR_MS: u64 = 4_000;
 
 /// How far into bar 0 the greeting starts, in milliseconds.
 const GREETING_MS: u64 = 700;
 
 /// The earliest and latest an ordinary bar's act starts, in milliseconds.
-const ACT_EARLIEST_MS: u64 = 900;
-const ACT_LATEST_MS: u64 = 2_700;
+const ACT_EARLIEST_MS: u64 = 700;
+const ACT_LATEST_MS: u64 = 2_000;
 
 /// How much of a bar's end is always at rest, in milliseconds: every act is
 /// over by then, so the next bar's can never run into it.
-const ACT_CLEAR_MS: u64 = 900;
+const ACT_CLEAR_MS: u64 = 700;
 
 /// The schedule's unit: each bar plays one act — a gesture, or a short run
 /// of them — starting somewhere in its middle and over well before it ends,
@@ -53,7 +56,7 @@ pub const MOTION_GREETING_DELAY: Duration = Duration::from_millis(GREETING_MS);
 pub const MOTION_ACT_EARLIEST: Duration = Duration::from_millis(ACT_EARLIEST_MS);
 
 /// The latest an ordinary bar's act starts — with [`MOTION_ACT_EARLIEST`],
-/// what spaces consecutive acts 3.0–6.6 s apart. A long act starts sooner
+/// what spaces consecutive acts 2.7–5.3 s apart. A long act starts sooner
 /// than this, early enough to be over before its bar's closing rest.
 pub const MOTION_ACT_LATEST: Duration = Duration::from_millis(ACT_LATEST_MS);
 
@@ -92,51 +95,71 @@ impl Side {
 }
 
 /// The moves a mascot makes, each drawn in its own anatomy
-/// ([`Mascot::stills`]). The first seven are **looks** — the eyes and
+/// ([`Mascot::stills`]). The first ten are **looks** — the eyes and
 /// nothing else; the rest are **moves** of the body or of the light on it.
-/// Every mascot has a signature and a flourish of its own, a hop, and the
-/// light; not every one has a body for the rest — the gem has a single
-/// facet for an eye and no limbs, the twin has ears where the others have
-/// arms.
+/// Every mascot has a signature and a flourish of its own, and the light;
+/// not every one has a body for the rest — the gem has a single facet for
+/// an eye and no limbs, the twin has ears where the others have arms, the
+/// sprout stands on the block's floor with no room to hop, and the bloom
+/// fills it from side to side with no room to lean. What one body alone
+/// does is a `Trick`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
     /// The eyes close and open — the gem's centre facet, which is its eye.
     Blink,
     /// One eye closes, the one on this side, and is held shut a moment.
     Wink(Side),
-    /// The eyes look this way, then the other — the gem's facet sliding a
-    /// cell each way, the gem turning in the light.
+    /// The eyes look this way, then the other — the gem's facet sliding
+    /// half a cell at a time, the gem turning in the light.
     Glance(Side),
+    /// The eyes turn this way and stay there a moment: something over there
+    /// has caught its interest.
+    Look(Side),
     /// The eyes flick from side to side, twice, this way first.
     Dart(Side),
     /// The eyes cross: each looks at the other.
     Cross,
     /// The eyes go wide — the gem's facet opening.
     Widen,
+    /// The eyes narrow and stay narrowed: a mascot not convinced.
+    Squint,
+    /// A puzzled look: the eye on this side goes wide, the other narrows.
+    Huh(Side),
     /// It nods off — the frill half down, the head to one side, the leaf
     /// bent, an ear flat — sleeps a second, and starts awake wide-eyed.
     Doze,
-    /// The move the mascot's description names: the crest flares its frill,
-    /// the bloom swells, the sprout's leaf sways, the twin flicks its ears,
-    /// the skitterer skitters, the gem catches the light — two flashes of
-    /// it, colour only.
+    /// The move the mascot's description names: the crest ruffles and flares
+    /// its frill, the bloom swells, the sprout's leaf sways, the twin flicks
+    /// one ear and then the other, the skitterer's legs skitter, the gem
+    /// catches the light — two flashes of it, colour only.
     Signature,
-    /// A second move of the mascot's own, this way first: the crest's frill
-    /// ripples, the bloom's head wobbles, the sprout unfurls two leaves, the
-    /// twin's ears splay, the skitterer scuttles half a cell each way, the
-    /// gem spins edge-on and back.
+    /// A second move of the mascot's own, this way first: a ripple runs along
+    /// the crest's frill and back, the bloom's head wobbles, the sprout
+    /// unfurls two leaves, the twin's ears splay, the skitterer scuttles half
+    /// a cell each way, the gem spins edge-on and back.
     Flourish(Side),
-    /// The whole mascot bobs half a cell and back — the sprout, which stands
-    /// on the block's floor, springs up; the gem floats, slowly.
+    /// The whole mascot bobs half a cell and back — the gem floats, slowly.
     Hop,
+    /// Three quick bounces with its eyes squeezed shut: glad.
+    HappyHop,
+    /// The whole mascot leans half a cell this way, then the other, twice.
+    Wiggle(Side),
+    /// It looks this way, leans out after its eyes, and comes back.
+    Peek(Side),
+    /// A dance: it dips half a cell to this side, stands, dips to the other,
+    /// and again.
+    Dance(Side),
     /// A hello: the crest and the sprout wave the arm on this side, the
     /// bloom flaps both, the skitterer raises its claws.
     Wave(Side),
     /// A hop with the arms thrown up at the top of it — the twin's ears, the
-    /// skitterer's claws.
+    /// skitterer's claws. The sprout, with no room to hop, throws its arms
+    /// up three times where it stands.
     Cheer,
     /// The feet patter on the spot, two at a time.
     Patter,
+    /// The outer foot on this side taps, then the other's, and again.
+    Tap(Side),
     /// The whole mascot swells with light and fades: colour only.
     Glow,
     /// A slanted band of light crosses the resting art, entering from this
@@ -146,25 +169,39 @@ pub enum Gesture {
 
 impl Gesture {
     /// Every gesture, each sided one both ways.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 35] = [
         Self::Blink,
         Self::Wink(Side::Left),
         Self::Wink(Side::Right),
         Self::Glance(Side::Left),
         Self::Glance(Side::Right),
+        Self::Look(Side::Left),
+        Self::Look(Side::Right),
         Self::Dart(Side::Left),
         Self::Dart(Side::Right),
         Self::Cross,
         Self::Widen,
+        Self::Squint,
+        Self::Huh(Side::Left),
+        Self::Huh(Side::Right),
         Self::Doze,
         Self::Signature,
         Self::Flourish(Side::Left),
         Self::Flourish(Side::Right),
         Self::Hop,
+        Self::HappyHop,
+        Self::Wiggle(Side::Left),
+        Self::Wiggle(Side::Right),
+        Self::Peek(Side::Left),
+        Self::Peek(Side::Right),
+        Self::Dance(Side::Left),
+        Self::Dance(Side::Right),
         Self::Wave(Side::Left),
         Self::Wave(Side::Right),
         Self::Cheer,
         Self::Patter,
+        Self::Tap(Side::Left),
+        Self::Tap(Side::Right),
         Self::Glow,
         Self::Glint(Side::Left),
         Self::Glint(Side::Right),
@@ -178,9 +215,15 @@ impl Gesture {
         match self {
             Self::Wink(side) => Self::Wink(side.other()),
             Self::Glance(side) => Self::Glance(side.other()),
+            Self::Look(side) => Self::Look(side.other()),
             Self::Dart(side) => Self::Dart(side.other()),
+            Self::Huh(side) => Self::Huh(side.other()),
             Self::Flourish(side) => Self::Flourish(side.other()),
+            Self::Wiggle(side) => Self::Wiggle(side.other()),
+            Self::Peek(side) => Self::Peek(side.other()),
+            Self::Dance(side) => Self::Dance(side.other()),
             Self::Wave(side) => Self::Wave(side.other()),
+            Self::Tap(side) => Self::Tap(side.other()),
             Self::Glint(side) => Self::Glint(side.other()),
             other => other,
         }
@@ -363,11 +406,16 @@ const WINK_CUT_MS: u64 = 300;
 /// A glance: each look held long enough to read, centre passed through.
 const LOOK_MS: u64 = 460;
 const CENTRE_MS: u64 = 80;
+/// A look that stays: held long enough to read as interest.
+const GAZE_MS: u64 = 640;
 /// Darting eyes: quick enough to read as a flick, slow enough to be seen.
 const DART_MS: u64 = 170;
-/// Crossed and wide eyes are faces pulled, held to be seen.
+/// Crossed, wide, narrowed and puzzled eyes are faces pulled, held to be
+/// seen.
 const CROSS_MS: u64 = 560;
 const WIDE_MS: u64 = 420;
+const SQUINT_MS: u64 = 760;
+const HUH_MS: u64 = 680;
 /// A doze: the nod (lidded) or the sag (no lid to droop), the sleep — a
 /// little longer where nothing led into it — and the wide-eyed start.
 const NOD_MS: u64 = 420;
@@ -376,16 +424,32 @@ const SLEEP_MS: u64 = 1_100;
 const SOUND_SLEEP_MS: u64 = 1_300;
 const START_MS: u64 = 260;
 
-/// A hop's one still: down (the sprout: up) and straight back.
+// --- The whole body's timing, shared by every mascot. ---
+
+/// A hop's one still: down and straight back.
 const HOP_MS: u64 = 100;
 /// A step of pattering feet.
 const STEP_MS: u64 = 70;
+/// A happy hop: each bounce down, and the moment upright between them.
+const BOUNCE_MS: u64 = 110;
+const UPRIGHT_MS: u64 = 90;
+/// A wiggle's lean to each side.
+const SWAY_MS: u64 = 80;
+/// A peek: the look that leads it, and the lean out after the eyes.
+const PEEK_LOOK_MS: u64 = 140;
+const PEEK_MS: u64 = 480;
+/// A dance: a step to one side, and the beat upright between steps.
+const DANCE_STEP_MS: u64 = 150;
+const DANCE_BEAT_MS: u64 = 70;
+/// A foot tapped, and the beat between two taps.
+const TAP_MS: u64 = 110;
+const TAP_BEAT_MS: u64 = 80;
 
 // --- The bodies. Each mascot's resting rows come from the catalog
 // (`Mascot::art`), so a frame can only ever differ from rest in the rows it
-// redraws. A frame that moves the whole creature half a cell — a hop, the
-// skitterer's scuttle — redraws every row: it is the resting art's half
-// cells, each moved one over (`a_hop_moves_the_whole_mascot_half_a_cell`). ---
+// redraws. A frame that moves the whole creature half a cell — a hop, a
+// lean, a dance step — redraws every row: it is the resting art's half
+// cells, each moved one over (`a_whole_body_move_moves_every_half_cell`). ---
 
 const CREST: Art = Mascot::Crest.art();
 const BLOOM: Art = Mascot::Bloom.art();
@@ -394,17 +458,42 @@ const TWIN: Art = Mascot::Twin.art();
 const SKITER: Art = Mascot::Skiter.art();
 const GEM: Art = Mascot::Gem.art();
 
-/// The crest's frill: flat, and half up — the two middle spikes.
+/// The crest's frill: flat, half up — the two middle spikes — ruffled, every
+/// spike leaning the other way, and flared out wide.
 const CREST_FLAT: Art = &[" ▄▄▄▄▄▄▄", CREST[1], CREST[2]];
 const CREST_HALF: Art = &[" ▄▄▙▄▟▄▄", CREST[1], CREST[2]];
-/// The frill drops flat, then flares back up from the middle.
-const CREST_FLARE: &[Frame] = &[(CREST_FLAT, 130), (CREST_HALF, 70)];
-/// A ripple runs along the frill: each spike dips in turn, left to right.
-const CREST_RIPPLE: &[Frame] = &[
-    (&[" ▄▄▙▄▟▄▟", CREST[1], CREST[2]], 70),
-    (&[" ▙▄▄▄▟▄▟", CREST[1], CREST[2]], 70),
-    (&[" ▙▄▙▄▄▄▟", CREST[1], CREST[2]], 70),
-    (&[" ▙▄▙▄▟▄▄", CREST[1], CREST[2]], 70),
+const CREST_RUFFLED: Art = &[" ▟▄▟▄▙▄▙", CREST[1], CREST[2]];
+const CREST_FLARED: Art = &[" ▙▙▙▄▟▟▟", CREST[1], CREST[2]];
+/// Its signature: the frill ruffles, flares out wide, and settles.
+const CREST_FLARE: &[Frame] = &[
+    (CREST_RUFFLED, 70),
+    (CREST_FLARED, 460),
+    (CREST_RUFFLED, 70),
+];
+/// The frill with one spike down — the first, the second, the third, the
+/// fourth.
+const CREST_DIP_1: Art = &[" ▄▄▙▄▟▄▟", CREST[1], CREST[2]];
+const CREST_DIP_2: Art = &[" ▙▄▄▄▟▄▟", CREST[1], CREST[2]];
+const CREST_DIP_3: Art = &[" ▙▄▙▄▄▄▟", CREST[1], CREST[2]];
+const CREST_DIP_4: Art = &[" ▙▄▙▄▟▄▄", CREST[1], CREST[2]];
+/// Its flourish: a ripple runs along the frill a spike at a time, and back.
+const CREST_RIPPLE_LEFT: &[Frame] = &[
+    (CREST_DIP_1, 70),
+    (CREST_DIP_2, 70),
+    (CREST_DIP_3, 70),
+    (CREST_DIP_4, 70),
+    (CREST_DIP_3, 70),
+    (CREST_DIP_2, 70),
+    (CREST_DIP_1, 70),
+];
+const CREST_RIPPLE_RIGHT: &[Frame] = &[
+    (CREST_DIP_4, 70),
+    (CREST_DIP_3, 70),
+    (CREST_DIP_2, 70),
+    (CREST_DIP_1, 70),
+    (CREST_DIP_2, 70),
+    (CREST_DIP_3, 70),
+    (CREST_DIP_4, 70),
 ];
 const CREST_LOW: Art = &[" ▖ ▖ ▗ ▗", "▗█▀███▀█▖", " ▝▛▛▀▜▜▘"];
 const CREST_HOP: &[Frame] = &[(CREST_LOW, HOP_MS)];
@@ -446,6 +535,31 @@ const CREST_PATTER: &[Frame] = &[
     (CREST_STEP, STEP_MS),
     (CREST_OTHER_STEP, STEP_MS),
 ];
+const CREST_LOW_SHUT: Art = &[" ▖ ▖ ▗ ▗", "▗███████▖", " ▝▛▛▀▜▜▘"];
+const CREST_LEANT_LEFT: Art = &["▐▄▟▄▄▙▄▌", "▀▙▟██▙▟▀", " ▝▝  ▘▘"];
+const CREST_LEANT_RIGHT: Art = &[" ▐▄▟▄▄▙▄▌", " ▀▙▟██▙▟▀", "  ▝▝  ▘▘"];
+const CREST_PEEKING_LEFT: Art = &["▐▄▟▄▄▙▄▌", "▀▙███▙█▀", " ▝▝  ▘▘"];
+const CREST_PEEKING_RIGHT: Art = &[" ▐▄▟▄▄▙▄▌", " ▀█▟███▟▀", "  ▝▝  ▘▘"];
+const CREST_DIPPED_LEFT: Art = &["▗ ▗  ▖ ▖", "▟▛▜██▛▜▙", " ▜▜▀▀▛▛"];
+const CREST_DIPPED_RIGHT: Art = &[" ▗ ▗  ▖ ▖", " ▟▛▜██▛▜▙", "  ▜▜▀▀▛▛"];
+const CREST_BODY: Body = Body {
+    low_shut: Some(CREST_LOW_SHUT),
+    leant: Some([CREST_LEANT_LEFT, CREST_LEANT_RIGHT]),
+    peeking: Some([CREST_PEEKING_LEFT, CREST_PEEKING_RIGHT]),
+    dipped: Some([CREST_DIPPED_LEFT, CREST_DIPPED_RIGHT]),
+    foot_up: Some([
+        &[CREST[0], CREST[1], "   ▘ ▝▝"],
+        &[CREST[0], CREST[1], "  ▘▘ ▝"],
+    ]),
+};
+/// It ducks its frill flat, keeps its head down a moment, and pops the frill
+/// back up flared.
+pub(super) const CREST_DUCK: Trick = Trick::both(&[
+    (CREST_FLAT, 340),
+    (CREST_RUFFLED, 60),
+    (CREST_FLARED, 260),
+    (CREST_RUFFLED, 60),
+]);
 
 /// The head swells to the block's full width and eases back.
 const BLOOM_SWELL: &[Frame] = &[
@@ -500,6 +614,46 @@ const BLOOM_PATTER: &[Frame] = &[
     (BLOOM_STEP, STEP_MS),
     (BLOOM_OTHER_STEP, STEP_MS),
 ];
+/// The bloom fills its block from side to side: it bounces, and taps, but
+/// has no room to lean.
+const BLOOM_BODY: Body = Body {
+    low_shut: Some(&["  ▄▄▄▄▄", "▄███████▄", " ▜▜▀▀▀▛▛"]),
+    foot_up: Some([
+        &[BLOOM[0], BLOOM[1], "  ▝   ▘▘"],
+        &[BLOOM[0], BLOOM[1], " ▝▝   ▘"],
+    ]),
+    ..Body::NONE
+};
+/// One arm dropped to the hem while the other stays up.
+const BLOOM_LEFT_DOWN: Art = &[BLOOM[0], "▄█▄███▄█▀", BLOOM[2]];
+const BLOOM_RIGHT_DOWN: Art = &[BLOOM[0], "▀█▄███▄█▄", BLOOM[2]];
+/// Its arms seesaw: one down as the other goes up, and back, twice.
+pub(super) const BLOOM_SEESAW: Trick = Trick {
+    left: &[
+        (BLOOM_LEFT_DOWN, 150),
+        (BLOOM_RIGHT_DOWN, 150),
+        (BLOOM_LEFT_DOWN, 150),
+        (BLOOM_RIGHT_DOWN, 150),
+    ],
+    right: &[
+        (BLOOM_RIGHT_DOWN, 150),
+        (BLOOM_LEFT_DOWN, 150),
+        (BLOOM_RIGHT_DOWN, 150),
+        (BLOOM_LEFT_DOWN, 150),
+    ],
+};
+/// Both arms tucked in to its sides.
+const BLOOM_TUCKED: Art = &[BLOOM[0], " █▄███▄█", BLOOM[2]];
+/// It tucks both arms in, shyly, and holds them there.
+pub(super) const BLOOM_SHY: Trick = Trick::both(&[(BLOOM_TUCKED, 560)]);
+/// Its arms flutter at its sides, three quick beats.
+pub(super) const BLOOM_FLUTTER: Trick = Trick::both(&[
+    (BLOOM_ARMS_DOWN, 110),
+    (BLOOM, 110),
+    (BLOOM_ARMS_DOWN, 110),
+    (BLOOM, 110),
+    (BLOOM_ARMS_DOWN, 110),
+]);
 
 /// The leaf's tip, leaning.
 const SPROUT_LEAN_LEFT: Art = &["   ▝▙", SPROUT[1], SPROUT[2]];
@@ -518,26 +672,31 @@ const SPROUT_UNFURL: &[Frame] = &[
     (&["   ▀█▀", SPROUT[1], SPROUT[2]], 90),
     (&["   ▝█▘", SPROUT[1], SPROUT[2]], 90),
 ];
-/// The sprout stands on the block's floor, so its hop is up: the leaf's tip
-/// leaves the block for the moment.
-const SPROUT_HIGH: Art = &[" ▗▄▄█▄▄▖", "▝▜▄███▄▛▘", "  ▘▘ ▝▝"];
-const SPROUT_HOP: &[Frame] = &[(SPROUT_HIGH, HOP_MS)];
-/// An arm lifted from the waist to the shoulder.
-const SPROUT_RIGHT_UP: Art = &[SPROUT[0], "▗▟▀███▀█▘", SPROUT[2]];
-const SPROUT_LEFT_UP: Art = &[SPROUT[0], "▝█▀███▀▙▖", SPROUT[2]];
+/// An arm lifted from the waist to the shoulder, and both.
+const SPROUT_RIGHT_UP: Art = &[SPROUT[0], "▗▟▀███▀▛▘", SPROUT[2]];
+const SPROUT_LEFT_UP: Art = &[SPROUT[0], "▝▜▀███▀▙▖", SPROUT[2]];
+const SPROUT_ARMS_UP: Art = &[SPROUT[0], "▝▜▀███▀▛▘", SPROUT[2]];
 const SPROUT_WAVE_RIGHT: &[Frame] = &[
-    (SPROUT_RIGHT_UP, 110),
-    (SPROUT, 80),
-    (SPROUT_RIGHT_UP, 110),
-    (SPROUT, 80),
-    (SPROUT_RIGHT_UP, 110),
+    (SPROUT_RIGHT_UP, 140),
+    (SPROUT, 90),
+    (SPROUT_RIGHT_UP, 140),
+    (SPROUT, 90),
+    (SPROUT_RIGHT_UP, 140),
 ];
 const SPROUT_WAVE_LEFT: &[Frame] = &[
-    (SPROUT_LEFT_UP, 110),
-    (SPROUT, 80),
-    (SPROUT_LEFT_UP, 110),
-    (SPROUT, 80),
-    (SPROUT_LEFT_UP, 110),
+    (SPROUT_LEFT_UP, 140),
+    (SPROUT, 90),
+    (SPROUT_LEFT_UP, 140),
+    (SPROUT, 90),
+    (SPROUT_LEFT_UP, 140),
+];
+/// Rooted, it cheers with its arms alone.
+const SPROUT_CHEER: &[Frame] = &[
+    (SPROUT_ARMS_UP, 150),
+    (SPROUT, 90),
+    (SPROUT_ARMS_UP, 150),
+    (SPROUT, 90),
+    (SPROUT_ARMS_UP, 150),
 ];
 const SPROUT_STEP: Art = &[SPROUT[0], SPROUT[1], " ▝▛▀▀▜▀▘"];
 const SPROUT_OTHER_STEP: Art = &[SPROUT[0], SPROUT[1], " ▝▀▛▀▀▜▘"];
@@ -549,15 +708,73 @@ const SPROUT_PATTER: &[Frame] = &[
     (SPROUT_STEP, STEP_MS),
     (SPROUT_OTHER_STEP, STEP_MS),
 ];
+/// The sprout stands on the block's floor: it leans, and peeks, but has no
+/// room to bounce.
+const SPROUT_BODY: Body = Body {
+    leant: Some([
+        &["   ▐▌", "▄▛▜██▛▜▄", " ▜▜▀▀▛▛"],
+        &["    ▐▌", " ▄▛▜██▛▜▄", "  ▜▜▀▀▛▛"],
+    ]),
+    peeking: Some([
+        &["   ▐▌", "▄▛███▛█▄", " ▜▜▀▀▛▛"],
+        &["    ▐▌", " ▄█▜███▜▄", "  ▜▜▀▀▛▛"],
+    ]),
+    ..Body::NONE
+};
+/// A leaf open at the stem's tip, to one side.
+const SPROUT_LEAF_RIGHT: Art = &["    █▀", SPROUT[1], SPROUT[2]];
+const SPROUT_LEAF_LEFT: Art = &["   ▀█", SPROUT[1], SPROUT[2]];
+/// A leaf opens at the tip, is held open, and folds away.
+pub(super) const SPROUT_LEAF: Trick = Trick {
+    left: &[
+        (SPROUT_LEAN_RIGHT, 90),
+        (SPROUT_LEAF_RIGHT, 520),
+        (SPROUT_LEAN_RIGHT, 90),
+    ],
+    right: &[
+        (SPROUT_LEAN_LEFT, 90),
+        (SPROUT_LEAF_LEFT, 520),
+        (SPROUT_LEAN_LEFT, 90),
+    ],
+};
+/// The stem with its top half gone: a bud.
+const SPROUT_BUD: Art = &["    ▄", SPROUT[1], SPROUT[2]];
+/// It shrinks to a bud, grows back, and puts out a leaf.
+pub(super) const SPROUT_GROW: Trick = Trick {
+    left: &[
+        (SPROUT_BUD, 320),
+        (SPROUT, 140),
+        (SPROUT_LEAN_RIGHT, 90),
+        (SPROUT_LEAF_RIGHT, 420),
+        (SPROUT_LEAN_RIGHT, 90),
+    ],
+    right: &[
+        (SPROUT_BUD, 320),
+        (SPROUT, 140),
+        (SPROUT_LEAN_LEFT, 90),
+        (SPROUT_LEAF_LEFT, 420),
+        (SPROUT_LEAN_LEFT, 90),
+    ],
+};
 
-/// One of the twin's ears, flat.
+/// One of the twin's ears half down and flat, each side.
+const TWIN_LEFT_HALF: Art = &[" █▄▄▄▄██", TWIN[1], TWIN[2]];
 const TWIN_LEFT_FLAT: Art = &[" ▄▄▄▄▄██", TWIN[1], TWIN[2]];
+const TWIN_RIGHT_HALF: Art = &[" ██▄▄▄▄█", TWIN[1], TWIN[2]];
 const TWIN_RIGHT_FLAT: Art = &[" ██▄▄▄▄▄", TWIN[1], TWIN[2]];
-/// One ear flicks flat, then the other.
-const TWIN_FLICK: &[Frame] = &[(TWIN_LEFT_FLAT, 90), (TWIN, 70), (TWIN_RIGHT_FLAT, 90)];
+/// Its signature: one ear flicks down and up, then the other.
+const TWIN_FLICK: &[Frame] = &[
+    (TWIN_LEFT_HALF, 60),
+    (TWIN_LEFT_FLAT, 110),
+    (TWIN_LEFT_HALF, 60),
+    (TWIN, 100),
+    (TWIN_RIGHT_HALF, 60),
+    (TWIN_RIGHT_FLAT, 110),
+    (TWIN_RIGHT_HALF, 60),
+];
 /// Both ears splayed to the block's corners.
 const TWIN_SPLAYED: Art = &["▐█▄▄▄▄▄█▌", TWIN[1], TWIN[2]];
-const TWIN_WIGGLE: &[Frame] = &[(TWIN_SPLAYED, 90), (TWIN, 70), (TWIN_SPLAYED, 90)];
+const TWIN_SPLAY: &[Frame] = &[(TWIN_SPLAYED, 90), (TWIN, 70), (TWIN_SPLAYED, 90)];
 const TWIN_LOW: Art = &[" ▄▄   ▄▄", "▗█▀███▀█▖", " ▝▛▛▀▜▜▘"];
 const TWIN_HOP: &[Frame] = &[(TWIN_LOW, HOP_MS)];
 const TWIN_CHEER: &[Frame] = &[
@@ -576,15 +793,61 @@ const TWIN_PATTER: &[Frame] = &[
     (TWIN_STEP, STEP_MS),
     (TWIN_OTHER_STEP, STEP_MS),
 ];
+const TWIN_BODY: Body = Body {
+    low_shut: Some(&[" ▄▄   ▄▄", "▗███████▖", " ▝▛▛▀▜▜▘"]),
+    leant: Some([
+        &["▐█▙▄▄▟█▌", "▀▙▟██▙▟▀", " ▝▝  ▘▘"],
+        &[" ▐█▙▄▄▟█▌", " ▀▙▟██▙▟▀", "  ▝▝  ▘▘"],
+    ]),
+    peeking: Some([
+        &["▐█▙▄▄▟█▌", "▀▙███▙█▀", " ▝▝  ▘▘"],
+        &[" ▐█▙▄▄▟█▌", " ▀█▟███▟▀", "  ▝▝  ▘▘"],
+    ]),
+    dipped: Some([
+        &["▗▄▖  ▗▄▖", "▟▛▜██▛▜▙", " ▜▜▀▀▛▛"],
+        &[" ▗▄▖  ▗▄▖", " ▟▛▜██▛▜▙", "  ▜▜▀▀▛▛"],
+    ]),
+    foot_up: Some([
+        &[TWIN[0], TWIN[1], "   ▘ ▝▝"],
+        &[TWIN[0], TWIN[1], "  ▘▘ ▝"],
+    ]),
+};
+/// Both ears out past the head, and in at its crown.
+const TWIN_EARS_OUT: Art = &["▝█▙▄▄▄▟█▘", TWIN[1], TWIN[2]];
+const TWIN_EARS_IN: Art = &[" ▟█▙▄▟█▙", TWIN[1], TWIN[2]];
+/// Its ears wiggle out and in, twice.
+pub(super) const TWIN_EAR_WIGGLE: Trick = Trick::both(&[
+    (TWIN_EARS_OUT, 110),
+    (TWIN_EARS_IN, 110),
+    (TWIN_EARS_OUT, 110),
+    (TWIN_EARS_IN, 110),
+]);
+/// Both ears leaning one way.
+const TWIN_EARS_LEFT: Art = &["▝█▙▄▄▟█▙", TWIN[1], TWIN[2]];
+const TWIN_EARS_RIGHT: Art = &[" ▟█▙▄▄▟█▘", TWIN[1], TWIN[2]];
+/// Its ears sway together, one way and, through upright, the other.
+pub(super) const TWIN_EAR_SWAY: Trick = Trick {
+    left: &[(TWIN_EARS_LEFT, 170), (TWIN, 80), (TWIN_EARS_RIGHT, 170)],
+    right: &[(TWIN_EARS_RIGHT, 170), (TWIN, 80), (TWIN_EARS_LEFT, 170)],
+};
+/// Both ears flat, and pricked up straight.
+const TWIN_EARS_FLAT: Art = &[" ▄▄▄▄▄▄▄", TWIN[1], TWIN[2]];
+const TWIN_EARS_PRICKED: Art = &[" ▟▙▄▄▄▟▙", TWIN[1], TWIN[2]];
+/// Its ears droop flat, a sulk held a moment, and prick up again.
+pub(super) const TWIN_DROOP: Trick =
+    Trick::both(&[(TWIN_EARS_FLAT, 380), (TWIN_EARS_PRICKED, 160)]);
 
-/// The legs trade positions three times — a skitter on the spot.
-const SKITER_STEP: Art = &[SKITER[0], SKITER[1], " ▝▝▘ ▝▘▘"];
+/// The legs, all six a half cell over, one way and the other.
+const SKITER_LEGS_RIGHT: Art = &[SKITER[0], SKITER[1], " ▝▝ ▘▝ ▘▘"];
+const SKITER_LEGS_LEFT: Art = &[SKITER[0], SKITER[1], "▝▝ ▘▝ ▘▘"];
+/// Its signature: the legs skitter from side to side, three times.
 const SKITER_SKITTER: &[Frame] = &[
-    (SKITER_STEP, 70),
-    (SKITER, 70),
-    (SKITER_STEP, 70),
-    (SKITER, 70),
-    (SKITER_STEP, 70),
+    (SKITER_LEGS_RIGHT, 75),
+    (SKITER_LEGS_LEFT, 75),
+    (SKITER_LEGS_RIGHT, 75),
+    (SKITER_LEGS_LEFT, 75),
+    (SKITER_LEGS_RIGHT, 75),
+    (SKITER_LEGS_LEFT, 75),
 ];
 /// The whole skitterer, half a cell to one side.
 const SKITER_LEFT: Art = &["▄▛▜██▛▜▄", "▀██████▀", "▝▝ ▘▝ ▘▘"];
@@ -614,12 +877,83 @@ const SKITER_CHEER: &[Frame] = &[
     (SKITER_LOW, 90),
     (SKITER_CLAWS_UP, 160),
 ];
+/// Its legs are its signature, so it has no feet to tap.
+const SKITER_BODY: Body = Body {
+    low_shut: Some(&[" ▗▄▄▄▄▄▖", "▐███████▌", " ▞▛▜▀▛▜▚"]),
+    leant: Some([SKITER_LEFT, SKITER_RIGHT]),
+    peeking: Some([
+        &["▄▛███▛█▄", "▀██████▀", "▝▝ ▘▝ ▘▘"],
+        &[" ▄█▜███▜▄", " ▀██████▀", " ▝▝ ▘▝ ▘▘"],
+    ]),
+    dipped: Some([
+        &[" ▄▄▄▄▄▄", "█▙▟██▙▟█", "▗▜▀▛▜▀▛▖"],
+        &["  ▄▄▄▄▄▄", " █▙▟██▙▟█", " ▗▜▀▛▜▀▛▖"],
+    ]),
+    ..Body::NONE
+};
+/// Its legs, one lifted — counted from the left.
+const SKITER_LEG_1: Art = &[SKITER[0], SKITER[1], "  ▘▝ ▘▝▝"];
+const SKITER_LEG_2: Art = &[SKITER[0], SKITER[1], " ▘ ▝ ▘▝▝"];
+const SKITER_LEG_3: Art = &[SKITER[0], SKITER[1], " ▘▘  ▘▝▝"];
+const SKITER_LEG_4: Art = &[SKITER[0], SKITER[1], " ▘▘▝  ▝▝"];
+const SKITER_LEG_5: Art = &[SKITER[0], SKITER[1], " ▘▘▝ ▘ ▝"];
+const SKITER_LEG_6: Art = &[SKITER[0], SKITER[1], " ▘▘▝ ▘▝"];
+/// A wave runs down its legs, one lifted at a time, twice.
+pub(super) const SKITER_LEG_WAVE: Trick = Trick {
+    left: &[
+        (SKITER_LEG_1, 55),
+        (SKITER_LEG_2, 55),
+        (SKITER_LEG_3, 55),
+        (SKITER_LEG_4, 55),
+        (SKITER_LEG_5, 55),
+        (SKITER_LEG_6, 55),
+        (SKITER_LEG_1, 55),
+        (SKITER_LEG_2, 55),
+        (SKITER_LEG_3, 55),
+        (SKITER_LEG_4, 55),
+        (SKITER_LEG_5, 55),
+        (SKITER_LEG_6, 55),
+    ],
+    right: &[
+        (SKITER_LEG_6, 55),
+        (SKITER_LEG_5, 55),
+        (SKITER_LEG_4, 55),
+        (SKITER_LEG_3, 55),
+        (SKITER_LEG_2, 55),
+        (SKITER_LEG_1, 55),
+        (SKITER_LEG_6, 55),
+        (SKITER_LEG_5, 55),
+        (SKITER_LEG_4, 55),
+        (SKITER_LEG_3, 55),
+        (SKITER_LEG_2, 55),
+        (SKITER_LEG_1, 55),
+    ],
+};
+/// Its legs tucked in under it, and splayed out wide.
+const SKITER_TUCKED: Art = &[SKITER[0], SKITER[1], " ▝▝▝ ▘▘▘"];
+const SKITER_SPLAYED: Art = &[SKITER[0], SKITER[1], "▝ ▘▝ ▘▝ ▘"];
+/// It tucks its legs in, then stretches them out wide, and tucks them again.
+pub(super) const SKITER_STRETCH: Trick = Trick::both(&[
+    (SKITER_TUCKED, 140),
+    (SKITER_SPLAYED, 380),
+    (SKITER_TUCKED, 140),
+]);
 
-/// The gem's facet slides a cell each way as the gem turns in the light.
+/// The gem's facet slid half a cell and a whole one, each way.
+const GEM_HALF_LEFT: Art = &[GEM[0], "▝▀█▙▟██▀▘", GEM[2]];
+const GEM_LEFT: Art = &[GEM[0], "▝▀█▄███▀▘", GEM[2]];
+const GEM_HALF_RIGHT: Art = &[GEM[0], "▝▀██▙▟█▀▘", GEM[2]];
+const GEM_RIGHT: Art = &[GEM[0], "▝▀███▄█▀▘", GEM[2]];
+/// The gem turns in the light: its facet slides half a cell at a time one
+/// way, back through centre, and the other.
 const GEM_TURN: &[Frame] = &[
-    (&[GEM[0], "▝▀█▄███▀▘", GEM[2]], 200),
-    (GEM, CENTRE_MS),
-    (&[GEM[0], "▝▀███▄█▀▘", GEM[2]], 200),
+    (GEM_HALF_LEFT, 90),
+    (GEM_LEFT, 150),
+    (GEM_HALF_LEFT, 90),
+    (GEM, 110),
+    (GEM_HALF_RIGHT, 90),
+    (GEM_RIGHT, 150),
+    (GEM_HALF_RIGHT, 90),
 ];
 /// The gem turning away: narrower, thin, and edge-on — its facet out of
 /// sight from the moment it thins.
@@ -637,6 +971,112 @@ const GEM_SPIN: &[Frame] = &[
 const GEM_LOW: Art = &["   ▗▄▖", "▗▄██▀██▄▖", "  ▀▜█▛▀"];
 /// A gem does not hop; it hangs in the air, dips, and dips again.
 const GEM_FLOAT: &[Frame] = &[(GEM_LOW, 280), (GEM, 240), (GEM_LOW, 280)];
+/// The gem tipped on its point, half a cell each way.
+const GEM_LEANT_LEFT: Art = &[" ▗▄██▄▖", "▀▜█▙▟█▛▀", "   ▀▀"];
+const GEM_LEANT_RIGHT: Art = &["  ▗▄██▄▖", " ▀▜█▙▟█▛▀", "    ▀▀"];
+/// The gem has no eyes to shut or look with and no feet: it rocks and
+/// dances, but does not bounce, peek or tap.
+const GEM_BODY: Body = Body {
+    leant: Some([GEM_LEANT_LEFT, GEM_LEANT_RIGHT]),
+    dipped: Some([
+        &["   ▄▄", "▄▟█▛▜█▙▄", " ▝▀██▀▘"],
+        &["    ▄▄", " ▄▟█▛▜█▙▄", "  ▝▀██▀▘"],
+    ]),
+    ..Body::NONE
+};
+/// It rocks on its point: over one way, upright, over the other.
+pub(super) const GEM_ROCK: Trick = Trick {
+    left: &[(GEM_LEANT_LEFT, 260), (GEM, 80), (GEM_LEANT_RIGHT, 260)],
+    right: &[(GEM_LEANT_RIGHT, 260), (GEM, 80), (GEM_LEANT_LEFT, 260)],
+};
+/// Its facet opening tall, twice — a pulse of light in the stone.
+const GEM_FACET_TALL: Art = &[GEM[0], "▝▀██▂██▀▘", GEM[2]];
+pub(super) const GEM_PULSE: Trick =
+    Trick::both(&[(GEM_FACET_TALL, 140), (GEM, 100), (GEM_FACET_TALL, 140)]);
+/// A spark in each corner the stone leaves bare — top right, bottom right,
+/// bottom left, top left — as a point, a glint and a star (the `sparkle`
+/// spinner's own glyphs, `docs/spinner.md`).
+const GEM_NE: [Art; 3] = [
+    &["  ▄▟█▙▄ ·", GEM[1], GEM[2]],
+    &["  ▄▟█▙▄ ✢", GEM[1], GEM[2]],
+    &["  ▄▟█▙▄ ✶", GEM[1], GEM[2]],
+];
+const GEM_SE: [Art; 3] = [
+    &[GEM[0], GEM[1], "   ▝▀▘ ·"],
+    &[GEM[0], GEM[1], "   ▝▀▘ ✢"],
+    &[GEM[0], GEM[1], "   ▝▀▘ ✶"],
+];
+const GEM_SW: [Art; 3] = [
+    &[GEM[0], GEM[1], " · ▝▀▘"],
+    &[GEM[0], GEM[1], " ✢ ▝▀▘"],
+    &[GEM[0], GEM[1], " ✶ ▝▀▘"],
+];
+const GEM_NW: [Art; 3] = [
+    &["· ▄▟█▙▄", GEM[1], GEM[2]],
+    &["✢ ▄▟█▙▄", GEM[1], GEM[2]],
+    &["✶ ▄▟█▙▄", GEM[1], GEM[2]],
+];
+/// A spark that grows to a star and fades, in one corner.
+const fn twinkle(corner: [Art; 3]) -> [Frame; 5] {
+    [
+        (corner[0], 70),
+        (corner[1], 70),
+        (corner[2], 120),
+        (corner[1], 70),
+        (corner[0], 70),
+    ]
+}
+/// A star that flashes up and down, quicker, in one corner.
+const fn sparkle(corner: [Art; 3]) -> [Frame; 3] {
+    [(corner[1], 60), (corner[2], 90), (corner[1], 60)]
+}
+/// A spark twinkles by its top corner.
+pub(super) const GEM_TWINKLE_UP: Trick = Trick {
+    left: &twinkle(GEM_NE),
+    right: &twinkle(GEM_NW),
+};
+/// A spark twinkles by its point.
+pub(super) const GEM_TWINKLE_DOWN: Trick = Trick {
+    left: &twinkle(GEM_SW),
+    right: &twinkle(GEM_SE),
+};
+/// A spark by its top corner, then one by the opposite corner below.
+pub(super) const GEM_TWINKLE_BOTH: Trick = Trick {
+    left: &concat_frames::<11>(&[&twinkle(GEM_NE), &[(GEM, 160)], &twinkle(GEM_SW)]),
+    right: &concat_frames::<11>(&[&twinkle(GEM_NW), &[(GEM, 160)], &twinkle(GEM_SE)]),
+};
+/// A star flashes in every corner in turn, round the stone.
+pub(super) const GEM_SPARKLE_ROUND: Trick = Trick {
+    left: &concat_frames::<12>(&[
+        &sparkle(GEM_NE),
+        &sparkle(GEM_SE),
+        &sparkle(GEM_SW),
+        &sparkle(GEM_NW),
+    ]),
+    right: &concat_frames::<12>(&[
+        &sparkle(GEM_NW),
+        &sparkle(GEM_SW),
+        &sparkle(GEM_SE),
+        &sparkle(GEM_NE),
+    ]),
+};
+
+/// `parts` laid end to end — `N` frames in all.
+const fn concat_frames<const N: usize>(parts: &[&[Frame]]) -> [Frame; N] {
+    let mut out: [Frame; N] = [(GEM, 0); N];
+    let (mut part, mut at) = (0, 0);
+    while part < parts.len() {
+        let mut frame = 0;
+        while frame < parts[part].len() {
+            out[at] = parts[part][frame];
+            at += 1;
+            frame += 1;
+        }
+        part += 1;
+    }
+    assert!(at == N, "the parts make up N frames");
+    out
+}
 
 // --- The light. Each step is a glow level in percent and its hold. ---
 
@@ -661,6 +1101,60 @@ const FLASH: &[(u8, u64)] = &[
     (100, 70),
     (50, 40),
 ];
+
+/// What a body moved whole looks like: its resting art with every half cell
+/// moved together, which the quadrant glyphs draw exactly — and its outer
+/// feet, lifted. `None` where the art leaves no room for the move: the
+/// sprout stands on the block's floor, the bloom fills it from side to side.
+#[derive(Clone, Copy)]
+struct Body {
+    /// Half a row lower, its eyes squeezed shut: a happy bounce.
+    low_shut: Option<Art>,
+    /// Half a column to the left, and to the right: a wiggle.
+    leant: Option<[Art; 2]>,
+    /// Leant out and looking the same way, left and right: a peek.
+    peeking: Option<[Art; 2]>,
+    /// Half a row lower and half a column to the left, and to the right: a
+    /// dance step.
+    dipped: Option<[Art; 2]>,
+    /// The outer foot on the left lifted, and on the right: a tap.
+    foot_up: Option<[Art; 2]>,
+}
+
+impl Body {
+    /// A body with room for none of it.
+    const NONE: Self = Self {
+        low_shut: None,
+        leant: None,
+        peeking: None,
+        dipped: None,
+        foot_up: None,
+    };
+}
+
+/// A move only one body makes, frame by frame: as written, and the same
+/// move the other way round — for a move with no side, the same frames.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Trick {
+    left: &'static [Frame],
+    right: &'static [Frame],
+}
+
+impl Trick {
+    /// A trick with no side: the same either way round.
+    const fn both(frames: &'static [Frame]) -> Self {
+        Self {
+            left: frames,
+            right: frames,
+        }
+    }
+
+    /// Whether the other way round is another move — its mirror image.
+    #[cfg(test)]
+    pub(super) fn is_sided(&self) -> bool {
+        self.left != self.right
+    }
+}
 
 impl Mascot {
     /// Where this mascot's eyes are, as (art row, column), left then right —
@@ -717,31 +1211,40 @@ impl Mascot {
             Gesture::Blink
             | Gesture::Wink(_)
             | Gesture::Glance(_)
+            | Gesture::Look(_)
             | Gesture::Dart(_)
             | Gesture::Cross
             | Gesture::Widen
+            | Gesture::Squint
+            | Gesture::Huh(_)
             | Gesture::Doze => self.look_stills(gesture),
+            Gesture::HappyHop
+            | Gesture::Wiggle(_)
+            | Gesture::Peek(_)
+            | Gesture::Dance(_)
+            | Gesture::Tap(_) => self.whole_body_stills(gesture),
             Gesture::Signature
             | Gesture::Flourish(_)
             | Gesture::Hop
             | Gesture::Wave(_)
             | Gesture::Cheer
-            | Gesture::Patter => {
-                let (frames, backwards) = self.body_frames(gesture);
-                self.body_stills(frames, backwards)
-            }
+            | Gesture::Patter => self.body_stills(self.body_frames(gesture), false),
         }
     }
 
-    /// The frames of a move of the body as this mascot makes it, and whether
-    /// they play backwards — how a move that runs across the mascot is made
-    /// the other way. No frames for a move this body cannot make.
-    const fn body_frames(self, gesture: Gesture) -> (&'static [Frame], bool) {
-        let frames: &'static [Frame] = match (self, gesture) {
+    /// The stills of `trick` as this mascot plays it — `flipped`, the other
+    /// way round.
+    pub(super) fn trick_stills(self, trick: &Trick, flipped: bool) -> Vec<Still> {
+        self.body_stills(if flipped { trick.right } else { trick.left }, false)
+    }
+
+    /// The frames of a move of the body as this mascot makes it — none for a
+    /// move this body cannot make.
+    const fn body_frames(self, gesture: Gesture) -> &'static [Frame] {
+        match (self, gesture) {
             (Self::Crest, Gesture::Signature) => CREST_FLARE,
-            (Self::Crest, Gesture::Flourish(side)) => {
-                return (CREST_RIPPLE, matches!(side, Side::Right));
-            }
+            (Self::Crest, Gesture::Flourish(Side::Left)) => CREST_RIPPLE_LEFT,
+            (Self::Crest, Gesture::Flourish(Side::Right)) => CREST_RIPPLE_RIGHT,
             (Self::Crest, Gesture::Hop) => CREST_HOP,
             (Self::Crest, Gesture::Wave(Side::Left)) => CREST_WAVE_LEFT,
             (Self::Crest, Gesture::Wave(Side::Right)) => CREST_WAVE_RIGHT,
@@ -756,12 +1259,12 @@ impl Mascot {
             (Self::Bloom, Gesture::Patter) => BLOOM_PATTER,
             (Self::Sprout, Gesture::Signature) => SPROUT_SWAY,
             (Self::Sprout, Gesture::Flourish(_)) => SPROUT_UNFURL,
-            (Self::Sprout, Gesture::Hop) => SPROUT_HOP,
             (Self::Sprout, Gesture::Wave(Side::Left)) => SPROUT_WAVE_LEFT,
             (Self::Sprout, Gesture::Wave(Side::Right)) => SPROUT_WAVE_RIGHT,
+            (Self::Sprout, Gesture::Cheer) => SPROUT_CHEER,
             (Self::Sprout, Gesture::Patter) => SPROUT_PATTER,
             (Self::Twin, Gesture::Signature) => TWIN_FLICK,
-            (Self::Twin, Gesture::Flourish(_)) => TWIN_WIGGLE,
+            (Self::Twin, Gesture::Flourish(_)) => TWIN_SPLAY,
             (Self::Twin, Gesture::Hop) => TWIN_HOP,
             (Self::Twin, Gesture::Cheer) => TWIN_CHEER,
             (Self::Twin, Gesture::Patter) => TWIN_PATTER,
@@ -774,8 +1277,84 @@ impl Mascot {
             (Self::Gem, Gesture::Flourish(_)) => GEM_SPIN,
             (Self::Gem, Gesture::Hop) => GEM_FLOAT,
             _ => &[],
+        }
+    }
+
+    /// This mascot's body moved whole ([`Body`]).
+    const fn body(self) -> Body {
+        match self {
+            Self::Crest => CREST_BODY,
+            Self::Bloom => BLOOM_BODY,
+            Self::Sprout => SPROUT_BODY,
+            Self::Twin => TWIN_BODY,
+            Self::Skiter => SKITER_BODY,
+            Self::Gem => GEM_BODY,
+        }
+    }
+
+    /// The stills of a move of the whole body — one choreography for every
+    /// mascot, drawn in each one's own [`Body`]: a happy hop's three bounces,
+    /// a wiggle's leans, a peek's look and lean, a dance's dips, a tap's
+    /// feet. Nothing for a move its art leaves no room for.
+    fn whole_body_stills(self, gesture: Gesture) -> Vec<Still> {
+        let body = self.body();
+        let rest = self.art();
+        let open = Eye::Open.both();
+        // A pair drawn left then right, as (this side's, the other's).
+        let sides = |pair: [Art; 2], side: Side| match side {
+            Side::Left => (pair[0], pair[1]),
+            Side::Right => (pair[1], pair[0]),
         };
-        (frames, false)
+        // Two poses by turns, `beat` at rest between them: this, other,
+        // this, other.
+        let by_turns = |(this, other): (Art, Art), ms: u64, beat: Option<u64>| {
+            let mut steps = Vec::new();
+            for (index, art) in [this, other, this, other].into_iter().enumerate() {
+                if index > 0
+                    && let Some(beat) = beat
+                {
+                    steps.push((rest, open, beat));
+                }
+                steps.push((art, open, ms));
+            }
+            steps
+        };
+        let steps: Vec<(Art, [Eye; 2], u64)> = match gesture {
+            Gesture::HappyHop => body.low_shut.map_or_else(Vec::new, |low| {
+                vec![
+                    (low, open, BOUNCE_MS),
+                    (rest, open, UPRIGHT_MS),
+                    (low, open, BOUNCE_MS),
+                    (rest, open, UPRIGHT_MS),
+                    (low, open, BOUNCE_MS),
+                ]
+            }),
+            Gesture::Wiggle(side) => body
+                .leant
+                .map_or_else(Vec::new, |pair| by_turns(sides(pair, side), SWAY_MS, None)),
+            Gesture::Peek(side) => body.peeking.map_or_else(Vec::new, |pair| {
+                let look = side.look().both();
+                vec![
+                    (rest, look, PEEK_LOOK_MS),
+                    (sides(pair, side).0, open, PEEK_MS),
+                    (rest, look, PEEK_LOOK_MS),
+                ]
+            }),
+            Gesture::Dance(side) => body.dipped.map_or_else(Vec::new, |pair| {
+                by_turns(sides(pair, side), DANCE_STEP_MS, Some(DANCE_BEAT_MS))
+            }),
+            Gesture::Tap(side) => body.foot_up.map_or_else(Vec::new, |pair| {
+                by_turns(sides(pair, side), TAP_MS, Some(TAP_BEAT_MS))
+            }),
+            _ => Vec::new(),
+        };
+        steps
+            .into_iter()
+            .map(|(art, eyes, ms)| Still {
+                pose: MascotPose::drawn(self, art, eyes),
+                hold: Duration::from_millis(ms),
+            })
+            .collect()
     }
 
     /// `frames` as stills, eyes as the art draws them — `backwards`, last
@@ -830,6 +1409,7 @@ impl Mascot {
                 (rest, Open.both(), CENTRE_MS),
                 (rest, side.other().look().both(), LOOK_MS),
             ],
+            Gesture::Look(side) if two => vec![(rest, side.look().both(), GAZE_MS)],
             Gesture::Dart(side) => vec![
                 (rest, side.look().both(), DART_MS),
                 (rest, side.other().look().both(), DART_MS),
@@ -838,6 +1418,14 @@ impl Mascot {
             ],
             Gesture::Cross if two => vec![(rest, [Eye::Right, Eye::Left], CROSS_MS)],
             Gesture::Widen => vec![(rest, Wide.both(), WIDE_MS)],
+            Gesture::Squint if self.has_lids() => vec![(rest, Lid.both(), SQUINT_MS)],
+            Gesture::Huh(side) if two && self.has_lids() => {
+                let eyes = match side {
+                    Side::Left => [Wide, Lid],
+                    Side::Right => [Lid, Wide],
+                };
+                vec![(rest, eyes, HUH_MS)]
+            }
             Gesture::Doze if two => {
                 let asleep = self.asleep();
                 if self.has_lids() {
@@ -914,11 +1502,14 @@ impl Mascot {
     }
 }
 
-/// One beat of an act: a gesture, or a rest of so many milliseconds between
-/// two of them.
+/// One beat of an act: a gesture, a trick, or a rest of so many
+/// milliseconds between two of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Beat {
     Do(Gesture),
+    /// A move only this mascot's body makes ([`Trick`]), played the way
+    /// round the rest of the act is.
+    Trick(&'static Trick),
     Rest(u64),
 }
 
@@ -943,6 +1534,7 @@ const HOP_TWICE: Act = &[
     Beat::Rest(110),
     Beat::Do(Gesture::Hop),
 ];
+const HAPPY_HOP: Act = &[Beat::Do(Gesture::HappyHop)];
 const CHEER: Act = &[Beat::Do(Gesture::Cheer), Beat::Rest(300), BLINK];
 /// A wave from an arm, and a wink from the eye beside it.
 const WAVE_AND_WINK: Act = &[
@@ -955,27 +1547,50 @@ const WAVE: Act = &[Beat::Do(Gesture::Wave(Side::Right)), Beat::Rest(200), BLINK
 const SIGNATURE: Act = &[Beat::Do(Gesture::Signature)];
 const FLOURISH: Act = &[Beat::Do(Gesture::Flourish(Side::Left))];
 const PATTER: Act = &[Beat::Do(Gesture::Patter)];
+const TAP: Act = &[Beat::Do(Gesture::Tap(Side::Left))];
+const WIGGLE: Act = &[Beat::Do(Gesture::Wiggle(Side::Left))];
+const PEEK: Act = &[Beat::Do(Gesture::Peek(Side::Left))];
+const DANCE: Act = &[Beat::Do(Gesture::Dance(Side::Left))];
 const GLOW_ACT: Act = &[Beat::Do(Gesture::Glow)];
 const GLINT: Act = &[Beat::Do(Gesture::Glint(Side::Left))];
 
-/// The looks of a mascot with two eyes: what its face does while its body
-/// is still. Only the first is a bare blink — the rest of its blinking is
-/// punctuation, the close of a pulled face, of a doze, of a cheer.
+/// Started awake, it blinks the sleep out of its eyes — twice. The **late**
+/// look ([`Mascot::late`]): it closes every list it is on.
+const DOZE: Act = &[
+    Beat::Do(Gesture::Doze),
+    Beat::Rest(260),
+    BLINK,
+    Beat::Rest(150),
+    BLINK,
+];
+
+/// The looks of a mascot with two eyes and lids: what its face does while
+/// its body is still. Only the first is a bare blink — the rest of its
+/// blinking is punctuation, the close of a pulled face, of a doze, of a
+/// cheer.
 const LOOKS: &[Act] = &[
     &[BLINK],
     &[Beat::Do(Gesture::Glance(Side::Left))],
+    &[Beat::Do(Gesture::Look(Side::Left))],
     &[Beat::Do(Gesture::Wink(Side::Left))],
     &[Beat::Do(Gesture::Dart(Side::Left))],
     &[Beat::Do(Gesture::Cross), Beat::Rest(220), BLINK],
     &[Beat::Do(Gesture::Widen), Beat::Rest(180), BLINK],
-    // Started awake, it blinks the sleep out of its eyes — twice.
-    &[
-        Beat::Do(Gesture::Doze),
-        Beat::Rest(260),
-        BLINK,
-        Beat::Rest(150),
-        BLINK,
-    ],
+    &[Beat::Do(Gesture::Squint)],
+    &[Beat::Do(Gesture::Huh(Side::Left))],
+    DOZE,
+];
+
+/// The looks of a mascot whose eyes have no lid to narrow.
+const LIDLESS_LOOKS: &[Act] = &[
+    &[BLINK],
+    &[Beat::Do(Gesture::Glance(Side::Left))],
+    &[Beat::Do(Gesture::Look(Side::Left))],
+    &[Beat::Do(Gesture::Wink(Side::Left))],
+    &[Beat::Do(Gesture::Dart(Side::Left))],
+    &[Beat::Do(Gesture::Cross), Beat::Rest(220), BLINK],
+    &[Beat::Do(Gesture::Widen), Beat::Rest(180), BLINK],
+    DOZE,
 ];
 
 /// The gem's looks: all its one facet can do.
@@ -984,48 +1599,127 @@ const GEM_LOOKS: &[Act] = &[
     &[Beat::Do(Gesture::Glance(Side::Left))],
     &[Beat::Do(Gesture::Dart(Side::Left))],
     &[Beat::Do(Gesture::Widen)],
+    &[Beat::Do(Gesture::Squint)],
+    &[Beat::Trick(&GEM_PULSE)],
 ];
 
 const CREST_MOVES: &[Act] = &[
     SIGNATURE,
     FLOURISH,
     HOP_TWICE,
+    HAPPY_HOP,
     CHEER,
     WAVE_AND_WINK,
     PATTER,
+    TAP,
+    WIGGLE,
+    PEEK,
+    DANCE,
+    &[Beat::Trick(&CREST_DUCK)],
     GLOW_ACT,
     GLINT,
 ];
 const BLOOM_MOVES: &[Act] = &[
-    SIGNATURE, FLOURISH, HOP_TWICE, CHEER, WAVE, PATTER, GLOW_ACT, GLINT,
+    SIGNATURE,
+    FLOURISH,
+    HOP_TWICE,
+    HAPPY_HOP,
+    CHEER,
+    WAVE,
+    PATTER,
+    TAP,
+    &[Beat::Trick(&BLOOM_SEESAW)],
+    &[Beat::Trick(&BLOOM_SHY), Beat::Rest(200), BLINK],
+    &[Beat::Trick(&BLOOM_FLUTTER)],
+    GLOW_ACT,
+    GLINT,
 ];
 const SPROUT_MOVES: &[Act] = &[
     SIGNATURE,
     FLOURISH,
-    HOP_TWICE,
+    &[Beat::Trick(&SPROUT_LEAF)],
+    &[Beat::Trick(&SPROUT_GROW)],
+    CHEER,
     WAVE_AND_WINK,
     PATTER,
+    WIGGLE,
+    PEEK,
     GLOW_ACT,
     GLINT,
 ];
 const TWIN_MOVES: &[Act] = &[
-    SIGNATURE, FLOURISH, HOP_TWICE, CHEER, PATTER, GLOW_ACT, GLINT,
+    SIGNATURE,
+    FLOURISH,
+    &[Beat::Trick(&TWIN_EAR_WIGGLE)],
+    &[Beat::Trick(&TWIN_EAR_SWAY)],
+    &[Beat::Trick(&TWIN_DROOP)],
+    HOP_TWICE,
+    HAPPY_HOP,
+    CHEER,
+    PATTER,
+    TAP,
+    WIGGLE,
+    PEEK,
+    DANCE,
+    GLOW_ACT,
+    GLINT,
 ];
-const SKITER_MOVES: &[Act] = &[SIGNATURE, FLOURISH, HOP_TWICE, CHEER, WAVE, GLOW_ACT, GLINT];
+const SKITER_MOVES: &[Act] = &[
+    SIGNATURE,
+    FLOURISH,
+    &[Beat::Trick(&SKITER_LEG_WAVE)],
+    &[Beat::Trick(&SKITER_STRETCH)],
+    HOP_TWICE,
+    HAPPY_HOP,
+    CHEER,
+    WAVE,
+    PEEK,
+    DANCE,
+    GLOW_ACT,
+    GLINT,
+];
 const GEM_MOVES: &[Act] = &[
     SIGNATURE,
     FLOURISH,
     &[Beat::Do(Gesture::Hop)],
+    &[Beat::Trick(&GEM_TWINKLE_UP)],
+    &[Beat::Trick(&GEM_TWINKLE_DOWN)],
+    &[Beat::Trick(&GEM_TWINKLE_BOTH)],
+    &[Beat::Trick(&GEM_SPARKLE_ROUND)],
+    &[Beat::Trick(&GEM_ROCK)],
+    WIGGLE,
+    DANCE,
     GLOW_ACT,
     GLINT,
 ];
 
+/// How a mascot notices the user: its eyes go wide, and it is glad — a
+/// happy hop.
+const NOTICE: Act = &[
+    Beat::Do(Gesture::Widen),
+    Beat::Rest(80),
+    Beat::Do(Gesture::HappyHop),
+];
+/// The sprout has no room to hop: it throws its arms up.
+const SPROUT_NOTICE: Act = &[
+    Beat::Do(Gesture::Widen),
+    Beat::Rest(80),
+    Beat::Do(Gesture::Cheer),
+];
+/// The gem, with nothing to hop on, sparkles all round.
+const GEM_NOTICE: Act = &[
+    Beat::Do(Gesture::Widen),
+    Beat::Rest(80),
+    Beat::Trick(&GEM_SPARKLE_ROUND),
+];
+
 impl Mascot {
     /// What this mascot's body does between looks: its signature, its
-    /// flourish, a hop, and whatever else it has the limbs for — and the
-    /// light on it. Every act here moves more than the eyes. The signature
-    /// leads the list and the glint closes it: the two the greeting has
-    /// just shown, which the first deal does not open on ([`greeted`]).
+    /// flourish, its tricks, and whatever else it has the room and the limbs
+    /// for — and the light on it. Every act here moves more than the eyes.
+    /// The signature leads the list and the glint closes it: the two the
+    /// greeting has just shown, which the first deal does not open on
+    /// ([`greeted`]).
     pub(super) const fn moves(self) -> &'static [Act] {
         match self {
             Self::Crest => CREST_MOVES,
@@ -1040,10 +1734,36 @@ impl Mascot {
     /// What this mascot's eyes do between moves. The bare blink leads the
     /// list: it is what the greeting has just closed on ([`greeted`]).
     pub(super) const fn looks(self) -> &'static [Act] {
-        if self.has_two_eyes() {
+        if !self.has_two_eyes() {
+            GEM_LOOKS
+        } else if self.has_lids() {
             LOOKS
         } else {
-            GEM_LOOKS
+            LIDLESS_LOOKS
+        }
+    }
+
+    /// Which of its acts of `kind` sits out the first deal ([`dealt`]): the
+    /// doze — a mascot does not nod off the moment it has said hello, only
+    /// once it has idled a while. `None` for a kind with no such act.
+    pub(super) fn late(self, kind: Kind) -> Option<usize> {
+        match kind {
+            Kind::Move => None,
+            Kind::Look => self
+                .looks()
+                .iter()
+                .position(|act| act.contains(&Beat::Do(Gesture::Doze))),
+        }
+    }
+
+    /// What this mascot does the moment it notices the user — the moment an
+    /// empty composer takes its first character: eyes wide, then glad
+    /// ([`mascot_motion_noticing`]).
+    pub(super) const fn notice(self) -> Act {
+        match self {
+            Self::Sprout => SPROUT_NOTICE,
+            Self::Gem => GEM_NOTICE,
+            _ => NOTICE,
         }
     }
 }
@@ -1116,11 +1836,27 @@ fn opening(mut order: Vec<usize>, barred: &[usize]) -> Vec<usize> {
 ///
 /// The first cycle has a join too, onto the **greeting**, and opens on
 /// nothing the greeting has just shown ([`greeted`]) — so what follows the
-/// greeting is always something new.
-pub(super) fn dealt(seed: u64, kind: Kind, turn: u64, count: usize) -> usize {
+/// greeting is always something new. And it leaves out the `late` act, if
+/// there is one, which is in the deck from the second cycle on: the first
+/// is `count - 1` turns long.
+pub(super) fn dealt(seed: u64, kind: Kind, turn: u64, count: usize, late: Option<usize>) -> usize {
     let turns = (count as u64).max(1);
-    let (cycle, slot) = (turn / turns, (turn % turns) as usize);
-    let first = || opening(shuffled(seed, kind, 0, count), &greeted(kind, count));
+    let first_turns = if late.is_some() {
+        turns.saturating_sub(1).max(1)
+    } else {
+        turns
+    };
+    let first = || {
+        let mut order = shuffled(seed, kind, 0, count);
+        order.retain(|&act| Some(act) != late);
+        opening(order, &greeted(kind, count))
+    };
+    let (cycle, slot) = if turn < first_turns {
+        (0, turn as usize)
+    } else {
+        let after = turn - first_turns;
+        (1 + after / turns, (after % turns) as usize)
+    };
     let order = match cycle {
         0 => first(),
         _ => {
@@ -1145,14 +1881,51 @@ fn act_of(mascot: Mascot, seed: u64, bar: u64) -> (Act, bool) {
     if bar == 0 {
         return (GREETING, false);
     }
-    let (kind, turn, acts) = if bar % 2 == 1 {
-        (Kind::Move, (bar - 1) / 2, mascot.moves())
+    let (kind, turn) = if bar % 2 == 1 {
+        (Kind::Move, (bar - 1) / 2)
     } else {
-        (Kind::Look, bar / 2 - 1, mascot.looks())
+        (Kind::Look, bar / 2 - 1)
     };
-    let act = acts[dealt(seed, kind, turn, acts.len())];
+    let acts = match kind {
+        Kind::Move => mascot.moves(),
+        Kind::Look => mascot.looks(),
+    };
+    let act = acts[dealt(seed, kind, turn, acts.len(), mascot.late(kind))];
     // A high bit of the bar's own hash; its low bits scatter the start.
     (act, (mix(seed, bar) >> 47) & 1 == 1)
+}
+
+/// `act` as the poses it goes through and how long each is held, in
+/// milliseconds — `flipped`, every sided gesture and trick the other way.
+fn steps(mascot: Mascot, act: Act, flipped: bool) -> Vec<(MascotPose, u64)> {
+    let rest = MascotPose::rest(mascot);
+    let held = |stills: Vec<Still>| {
+        stills.into_iter().map(|still| {
+            let ms = u64::try_from(still.hold.as_millis()).unwrap_or(u64::MAX);
+            (still.pose, ms)
+        })
+    };
+    let mut steps = Vec::new();
+    for beat in act {
+        match *beat {
+            Beat::Rest(ms) => steps.push((rest, ms)),
+            Beat::Do(gesture) => {
+                let gesture = if flipped { gesture.mirrored() } else { gesture };
+                steps.extend(held(mascot.stills(gesture)));
+            }
+            Beat::Trick(trick) => steps.extend(held(mascot.trick_stills(trick, flipped))),
+        }
+    }
+    steps
+}
+
+/// Lay a span ending on `end` drawing `pose` after `spans` — folded into the
+/// last one when that draws the same.
+fn lay(spans: &mut Vec<(u64, MascotPose)>, end: u64, pose: MascotPose) {
+    match spans.last_mut() {
+        Some((last_end, last)) if *last == pose => *last_end = end,
+        _ => spans.push((end, pose)),
+    }
 }
 
 /// Bar `bar` as spans — each the millisecond it ends on (within the bar) and
@@ -1161,20 +1934,7 @@ fn act_of(mascot: Mascot, seed: u64, bar: u64) -> (Act, bool) {
 fn bar_spans(mascot: Mascot, seed: u64, bar: u64) -> Vec<(u64, MascotPose)> {
     let rest = MascotPose::rest(mascot);
     let (act, flipped) = act_of(mascot, seed, bar);
-    // The act as the poses it goes through and how long each is held.
-    let mut steps: Vec<(MascotPose, u64)> = Vec::new();
-    for beat in act {
-        match *beat {
-            Beat::Rest(ms) => steps.push((rest, ms)),
-            Beat::Do(gesture) => {
-                let gesture = if flipped { gesture.mirrored() } else { gesture };
-                steps.extend(mascot.stills(gesture).into_iter().map(|still| {
-                    let ms = u64::try_from(still.hold.as_millis()).unwrap_or(u64::MAX);
-                    (still.pose, ms)
-                }));
-            }
-        }
-    }
+    let steps = steps(mascot, act, flipped);
     let length: u64 = steps.iter().map(|&(_, ms)| ms).sum();
     let start = if bar == 0 {
         GREETING_MS
@@ -1191,17 +1951,13 @@ fn bar_spans(mascot: Mascot, seed: u64, bar: u64) -> Vec<(u64, MascotPose)> {
         "an act outruns its bar"
     );
     let mut spans: Vec<(u64, MascotPose)> = Vec::with_capacity(steps.len() + 2);
-    let mut push = |end: u64, pose: MascotPose| match spans.last_mut() {
-        Some((last_end, last)) if *last == pose => *last_end = end,
-        _ => spans.push((end, pose)),
-    };
     let mut at = start;
-    push(at, rest);
+    lay(&mut spans, at, rest);
     for (pose, ms) in steps {
         at += ms;
-        push(at, pose);
+        lay(&mut spans, at, pose);
     }
-    push(BAR_MS, rest);
+    lay(&mut spans, BAR_MS, rest);
     spans
 }
 
@@ -1221,7 +1977,7 @@ fn bar_spans(mascot: Mascot, seed: u64, bar: u64) -> Vec<(u64, MascotPose)> {
 /// act.
 #[must_use]
 pub fn mascot_motion(mascot: Mascot, seed: u64, elapsed: Duration) -> MascotMotion {
-    let at = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let at = millis(elapsed);
     let (bar, into) = (at / BAR_MS, at % BAR_MS);
     let spans = bar_spans(mascot, seed, bar);
     let index = spans
@@ -1237,6 +1993,91 @@ pub fn mascot_motion(mascot: Mascot, seed: u64, elapsed: Duration) -> MascotMoti
     MascotMotion {
         pose,
         holds: Duration::from_millis(holds),
+    }
+}
+
+/// `duration` in whole milliseconds, saturating.
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `mascot`'s notice ([`Mascot::notice`]) as spans from the moment it
+/// notices — each the millisecond it ends on and its pose.
+fn notice_spans(mascot: Mascot) -> Vec<(u64, MascotPose)> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (pose, ms) in steps(mascot, mascot.notice(), false) {
+        at += ms;
+        lay(&mut spans, at, pose);
+    }
+    spans
+}
+
+/// How long `mascot`'s notice takes, in milliseconds.
+fn notice_ms(mascot: Mascot) -> u64 {
+    notice_spans(mascot).last().map_or(0, |&(end, _)| end)
+}
+
+/// [`mascot_motion`] for a mascot that noticed the user `noticed` after its
+/// banner appeared — the moment typing began.
+///
+/// Until then its schedule is untouched. At that moment it drops whatever
+/// it was doing and reacts (`Mascot::notice`: eyes wide, then glad);
+/// then it rests until the next bar boundary and takes its schedule up
+/// again there, the bars in between unplayed — so its next act still
+/// starts somewhere in a bar's middle, never straight on the heels of the
+/// reaction. Holds stay exact across both joins.
+#[must_use]
+pub fn mascot_motion_noticing(
+    mascot: Mascot,
+    seed: u64,
+    elapsed: Duration,
+    noticed: Duration,
+) -> MascotMotion {
+    let (at, from) = (millis(elapsed), millis(noticed));
+    let spans = notice_spans(mascot);
+    let Some(&(length, _)) = spans.last() else {
+        return mascot_motion(mascot, seed, elapsed);
+    };
+    if at < from {
+        // Not yet: the schedule as ever, cut where the notice begins —
+        // unless the notice opens on the very pose it is cut in.
+        let motion = mascot_motion(mascot, seed, elapsed);
+        let until = from - at;
+        if millis(motion.holds) <= until {
+            return motion;
+        }
+        let (first_end, first) = spans[0];
+        let holds = if first == motion.pose {
+            until + first_end
+        } else {
+            until
+        };
+        return MascotMotion {
+            pose: motion.pose,
+            holds: Duration::from_millis(holds),
+        };
+    }
+    let into = at - from;
+    if let Some(&(end, pose)) = spans.iter().find(|&&(end, _)| into < end) {
+        // The notice ends on a move, so the rest after it differs.
+        return MascotMotion {
+            pose,
+            holds: Duration::from_millis(end - into),
+        };
+    }
+    let resume = from
+        .saturating_add(length)
+        .div_ceil(BAR_MS)
+        .saturating_mul(BAR_MS);
+    if at >= resume {
+        return mascot_motion(mascot, seed, elapsed);
+    }
+    // At rest from the notice's end to the act of the bar it resumes on.
+    let opening = bar_spans(mascot, seed, resume / BAR_MS)[0].0;
+    MascotMotion {
+        pose: MascotPose::rest(mascot),
+        holds: Duration::from_millis(resume - at + opening),
     }
 }
 
@@ -1261,15 +2102,21 @@ impl App {
     /// The banner mascot's motion at this frame — `None` when it does not
     /// move ([`banner_in_motion`](Self::banner_in_motion)), which is the
     /// resting art. Timed from the first frame the banner was up for, not
-    /// from launch.
+    /// from launch, and reacting from the moment the mascot noticed the user
+    /// start typing ([`mascot_motion_noticing`]).
     #[must_use]
     pub fn banner_motion(&self) -> Option<MascotMotion> {
         self.banner_in_motion().then(|| {
-            mascot_motion(
-                self.mascot,
-                self.mascot_motion_seed,
-                self.since(self.banner_epoch),
-            )
+            let elapsed = self.since(self.banner_epoch);
+            match (self.banner_noticed, self.banner_epoch) {
+                (Some(noticed), Some(epoch)) => mascot_motion_noticing(
+                    self.mascot,
+                    self.mascot_motion_seed,
+                    elapsed,
+                    noticed.saturating_sub(epoch),
+                ),
+                _ => mascot_motion(self.mascot, self.mascot_motion_seed, elapsed),
+            }
         })
     }
 
@@ -1303,11 +2150,37 @@ impl App {
     /// its mascot was actually on screen for — the checkpoint snapshot can
     /// hold the first frame for seconds, and a greeting must not have played
     /// to nobody.
+    ///
+    /// It is also where the banner's mascot notices the user: the first
+    /// frame that finds text in a composer the last frame found empty, while
+    /// the banner moves and the mascot is not still reacting to the last
+    /// time ([`banner_motion`](Self::banner_motion)).
     pub(super) fn latch_mascot_clocks(&mut self) {
         let now = self.pulse;
         self.banner_epoch.get_or_insert(now);
         if let Some(picker) = self.mascot_picker.as_mut() {
             picker.shown_at.get_or_insert(now);
         }
+        let typing = !self.input.is_empty();
+        if typing && !self.composer_had_text && self.banner_in_motion() && !self.noticing(now) {
+            self.banner_noticed = Some(now);
+        }
+        self.composer_had_text = typing;
+    }
+
+    /// Whether the banner's mascot is still reacting, at frame-clock reading
+    /// `now`, to noticing the user.
+    fn noticing(&self, now: Duration) -> bool {
+        self.banner_noticed.is_some_and(|noticed| {
+            now < noticed.saturating_add(Duration::from_millis(notice_ms(self.mascot)))
+        })
+    }
+
+    /// Start the banner's motion over: the next frame latches a fresh epoch
+    /// and the mascot greets from the top — after `/clear`, whose banner
+    /// comes back fresh, and after a new mascot is chosen.
+    pub(super) const fn restart_banner_motion(&mut self) {
+        self.banner_epoch = None;
+        self.banner_noticed = None;
     }
 }

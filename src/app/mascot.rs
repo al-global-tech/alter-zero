@@ -229,13 +229,16 @@ impl App {
 
     /// Enter/Space: adopt the highlighted mascot and close. The pure state
     /// moves here; the loop persists it, repaints the banner, and confirms
-    /// with a toast ([`Action::SelectMascot`]).
+    /// with a toast ([`Action::SelectMascot`]). A banner still in motion
+    /// starts over, so the new mascot greets from the top on the next frame
+    /// (docs/mascot-motion.md).
     fn select_highlighted_mascot(&mut self) -> Action {
         let Some(mascot) = self.highlighted_mascot() else {
             return Action::None;
         };
         self.mascot = mascot;
         self.mascot_picker = None;
+        self.restart_banner_motion();
         Action::SelectMascot(mascot)
     }
 

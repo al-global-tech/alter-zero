@@ -31,9 +31,11 @@ column across the art block's width.
 `art()` is the mascot **at rest** — what is committed to scrollback, what
 the transcript and `/export` show. Until the conversation starts, the
 banner's mascot also **moves**: it greets at launch, then every few seconds
-does something else — hops, waves, patters its feet, winks, dozes off, makes
-the move its description names. The stills, the acts, the schedule and where
-they are painted are `docs/mascot-motion.md`.
+does something else — hops, dances, peeks out, waves, taps its feet, winks,
+squints, dozes off, makes the move its description names or one of the
+tricks only its body can — and when you start typing, it notices you. The
+stills, the acts, the schedule and where they are painted are
+`docs/mascot-motion.md`.
 
 ## The `/mascot` picker
 
@@ -106,7 +108,9 @@ The preview **moves** like the banner does (`docs/mascot-motion.md`), on a
 clock of its own: the moment the highlight lands on a mascot it greets — a
 glint, its signature move, a blink — so walking the list shows what each
 one does, and staying on one shows the rest of it, a move and a look by
-turns. With the **Mascot animation** setting off the preview is still.
+turns. Choosing one with Enter has the banner greet with it at once, while
+the banner still moves. With the **Mascot animation** setting off the
+preview is still.
 
 - **Beside the list on a wide terminal, under it on a narrow one.** The
   preview sits beside the list once the terminal has room for the list
