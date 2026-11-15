@@ -264,21 +264,26 @@ impl Session<'_> {
         )
     }
 
-    /// Render the full-screen tool-output overlay. Clamps the scroll to the
-    /// current screen first (so the last line can reach the bottom but not
-    /// scroll past it), then paints the view onto the alternate screen.
+    /// Render the full-screen tool-output overlay. Resolves a pending ←/→
+    /// step and clamps the scroll to the current screen first (so the last
+    /// line can reach the bottom but not scroll past it), then paints the
+    /// view onto the alternate screen.
     pub(crate) fn draw_tool_view(&mut self) -> io::Result<()> {
         let screen = self.term.screen();
         // An agent session view's Ctrl+O shows the *viewed agent's* transcript —
         // a fresh, bounded build (docs/agent-tool.md); the main cache below is
         // untouched, so the ordinary open stays warm.
-        if let Some(lines) = ui::agent_transcript_lines(&self.app, screen.width) {
-            let max = ui::tool_view_max_scroll_for(lines.len(), screen.height);
+        if let Some(page) = ui::agent_transcript_page(&self.app, screen.width) {
+            let max = ui::tool_view_max_scroll_for(page.lines.len(), screen.height);
+            // A ←/→ press lands against the page as built — its width, its
+            // wrapping — before the settle clamps it
+            // (docs/transcript-pager.md).
+            self.app.resolve_tool_jump(page.entry_rows(), max);
             self.app.settle_tool_scroll(max);
             let app = &self.app;
             return self
                 .term
-                .draw_overlay(|area, buf| ui::render_tool_view(area, buf, app, &lines));
+                .draw_overlay(|area, buf| ui::render_tool_view(area, buf, app, &page));
         }
         // A backtrack preview open/step requested a scroll to its highlighted
         // message (docs/backtrack.md): apply the pure decision once — consumed,
@@ -299,6 +304,10 @@ impl Session<'_> {
             self.transcript.line_count(&self.app, screen.width),
             screen.height,
         );
+        // A ←/→ step resolves against that same build — the rows its entries
+        // open on — before the settle clamps it (docs/transcript-pager.md).
+        let entries = self.transcript.entry_rows(&self.app, screen.width);
+        self.app.resolve_tool_jump(entries, max);
         self.app.settle_tool_scroll(max);
         let app = &self.app;
         let transcript = &mut self.transcript;

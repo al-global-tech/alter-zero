@@ -4970,3 +4970,156 @@ fn the_strip_follows_the_apps_live_tail() {
         "the strip is sized by the same walk it is painted from"
     );
 }
+
+// --- the header in one row, for the Ctrl+O pager's pin
+// (docs/transcript-pager.md) ---
+
+use crate::ui::tool::{tool_header_lines, tool_header_pin};
+
+/// The transcript's own header rows for `cell` — whole, never collapsed.
+fn full_header(cell: &ToolCall, width: u16, paths: &PathDisplay) -> Vec<Line<'static>> {
+    tool_header_lines(cell, width, false, None, paths)
+}
+
+#[test]
+fn a_header_that_fits_one_row_is_its_own_pin() {
+    // Span for span, so the pinned row is the cell's header and not a
+    // lookalike: the same bullet, the same inks, the same link.
+    let paths = session_paths();
+    for cell in [
+        tool("Bash", "cargo test", ToolStatus::Ok, "ok"),
+        tool("Bash", "false", ToolStatus::Failed, ""),
+        tool(
+            "Read",
+            "/home/linuztx/Codes/tests/hello.py",
+            ToolStatus::Ok,
+            "x",
+        ),
+        tool("echo hi", "", ToolStatus::Ok, "hi"),
+        mcp_tool(ToolStatus::Failed, "boom"),
+    ] {
+        let header = full_header(&cell, 100, &paths);
+        assert_eq!(header.len(), 1, "{:?} fits one row", cell.name);
+        assert_eq!(
+            tool_header_pin(&cell, 100, &paths),
+            header[0],
+            "{:?}",
+            cell.name
+        );
+    }
+}
+
+#[test]
+fn a_header_pin_cuts_a_long_command_at_the_width() {
+    // The transcript wraps the whole command over as many rows as it takes;
+    // the pin keeps one, says it was cut, and still closes its paren.
+    let command = "cargo test --workspace --all-features -- --nocapture ".repeat(6);
+    let cell = tool("Bash", command.trim_end(), ToolStatus::Ok, "");
+    assert!(full_header(&cell, 60, &PathDisplay::VERBATIM).len() > 1);
+    let pin = plain(&tool_header_pin(&cell, 60, &PathDisplay::VERBATIM));
+    assert!(pin.starts_with("● Bash(cargo test --workspace"), "{pin:?}");
+    assert!(pin.ends_with("…)"), "{pin:?}");
+    assert_eq!(cols(&pin), 60, "the row runs to the edge: {pin:?}");
+    assert!(
+        !pin.contains(" …"),
+        "the mark sits on the last kept word: {pin:?}"
+    );
+}
+
+#[test]
+fn a_header_pin_shows_a_scripts_first_line() {
+    // A multi-line command is one statement a row in the transcript; the
+    // pin names the first and marks that more follow.
+    let cell = tool(
+        "Bash",
+        "set -e\ncargo build\ncargo test",
+        ToolStatus::Ok,
+        "",
+    );
+    assert_eq!(
+        plain(&tool_header_pin(&cell, 80, &PathDisplay::VERBATIM)),
+        "● Bash(set -e…)"
+    );
+}
+
+#[test]
+fn a_header_pin_skips_the_blank_lines_around_a_command() {
+    // A script that opens on a blank line pins its first statement, not a
+    // bare `…`; a trailing newline is not a second line.
+    for (command, pin) in [
+        ("\n\ncargo build\ncargo test", "● Bash(cargo build…)"),
+        ("cargo build\n", "● Bash(cargo build)"),
+    ] {
+        let cell = tool("Bash", command, ToolStatus::Ok, "");
+        assert_eq!(
+            plain(&tool_header_pin(&cell, 80, &PathDisplay::VERBATIM)),
+            pin,
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn a_header_pin_shows_the_commit_message_not_its_heredoc() {
+    // The header's own rule for the commit idiom, kept on the pin.
+    let command = "git commit -m \"$(cat <<'EOF'\nAdd the pager pin\nEOF\n)\"";
+    let cell = tool("Bash", command, ToolStatus::Ok, "");
+    assert_eq!(
+        plain(&tool_header_pin(&cell, 80, &PathDisplay::VERBATIM)),
+        "● Bash(git commit -m \"Add the pager pin\")"
+    );
+}
+
+#[test]
+fn a_header_pin_keeps_the_bullets_status_colour_at_rest() {
+    for (status, color) in [
+        (ToolStatus::Waiting, tool_waiting_color()),
+        (ToolStatus::Running, tool_running_color()),
+        (ToolStatus::Ok, tool_ok_color()),
+        (ToolStatus::Failed, tool_fail_color()),
+    ] {
+        let pin = tool_header_pin(
+            &tool("Bash", "make", status, ""),
+            80,
+            &PathDisplay::VERBATIM,
+        );
+        assert_eq!(
+            pin.spans[0].content, TOOL_BULLET,
+            "{status:?}: never blinked away"
+        );
+        assert_eq!(pin.spans[0].style.fg, Some(color), "{status:?}");
+    }
+}
+
+#[test]
+fn a_resolved_ask_cells_pin_is_its_headline() {
+    // The resolved ask cell's header is its outcome, never the tool's name
+    // (docs/ask.md) — so its pin is too.
+    let output = "User answered Alter Zero's questions:\n· Pick a snack → Chips";
+    let cell = tool("AskUserQuestion", "ignored", ToolStatus::Ok, output);
+    assert_eq!(
+        tool_header_pin(&cell, 100, &PathDisplay::VERBATIM),
+        tool_full_lines(&cell, 100, &PathDisplay::VERBATIM)[0]
+    );
+}
+
+#[test]
+fn a_header_pin_never_runs_past_the_width() {
+    let cells = [
+        tool("Bash", &"echo 天气预报 ".repeat(12), ToolStatus::Ok, ""),
+        tool(
+            "Read",
+            "/a/very/long/path/to/some/file.rs",
+            ToolStatus::Ok,
+            "",
+        ),
+        mcp_tool(ToolStatus::Ok, "fine"),
+        tool("echo hi", "", ToolStatus::Ok, "hi"),
+    ];
+    for width in 1..=60u16 {
+        for cell in &cells {
+            let pin = plain(&tool_header_pin(cell, width, &PathDisplay::VERBATIM));
+            assert!(cols(&pin) <= usize::from(width), "{width} columns: {pin:?}");
+        }
+    }
+}

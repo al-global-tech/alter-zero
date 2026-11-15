@@ -2754,7 +2754,30 @@ compact pages on 14 and 11 rows); and the **Ctrl+O
 performance work** (the incrementally-built, boundary-warmed transcript cache
 and the atomic queued overlay switch, so the transcript opens instantly on a
 big resumed session with no blank alt screen / kitty cursor-trail streak) in
-`docs/tool-view-performance.md`; and the **overlay repaint fix** (the two
+`docs/tool-view-performance.md`; and the **transcript pager's way-finding**
+(`docs/transcript-pager.md` — the Ctrl+D view's three aids, for Ctrl+O, since
+deep in a command's output nothing on screen said which command printed it:
+the cell the window opens inside is **pinned** over the body's top row in one
+row — `tool::tool_header_pin`, the header itself when it fits one row and its
+first line cut with `…)` when it wraps, sharing `header_parts` with
+`tool_header_lines` so the two cannot name a call differently; a `!` cell's
+dark `! command` line, an agent's `● Agent(…)`, a thought's `Thought for …`;
+a message and a notice pin nothing, having no header apart from their text —
+by the Ctrl+D rule and its `PAGER_PIN_MIN_ROWS`; **←/→ step** between entries
+(`App::tool_jump` resolved at the draw by `App::resolve_tool_jump`, one
+`step_to_entry` rule for both pagers; a backtrack preview's arms take the
+keys first, and beginning one drops a pending step); the bottom rule
+**counts the page** (`9 messages · 14 tool calls`); and an agent session
+view's pager is titled with its agent (`transcript::pager_title`, both
+views'). All of it reads one **`EntryMap`** built by the walk that renders
+the rows — `transcript_item_block` returns a `Block` of rows *and* the
+entries in them — so the frozen prefix is mapped once and the live tail per
+refresh behind an `EntryMark`, a running `!` command's output **carrying
+on** its committed header's entry across that seam; the pins sit in a
+`CachedLines` of their own; the rows are untouched, so `/export` and every
+row assertion see what they saw; `TranscriptPage` is the page as a value
+(`transcript_page`, `agent_transcript_page`) and `render_tool_view` takes
+one; `smoke.sh` Phase 157); and the **overlay repaint fix** (the two
 full-screen views are **copyable while a turn runs**: a terminal drops a mouse
 selection the moment the cells under it are rewritten, and `draw_overlay` used
 to re-serialize **every cell** of the alternate screen on every frame — up to
@@ -3464,13 +3487,18 @@ of bug:
    Ctrl+O overlay (`ui::render_tool_view` on the alternate
    screen) is codex's **Ctrl+T transcript pager** — a slash-tiled dim
    `/ T R A N S C R I P T` title row, the scrolling transcript body with
-   vi-style `~` filler past its end, a `─` separator carrying the scroll
-   percentage right-aligned, and two dim key-hint rows (↑/↓, pgup/pgdn,
+   vi-style `~` filler past its end — the cell the window opens inside
+   pinned over the body's top row while its own header is scrolled off, so a
+   command stays in sight over its output (`docs/transcript-pager.md`) — a
+   `─` separator carrying the page's count (`9 messages · 14 tool calls`) and
+   the scroll percentage right-aligned, and two dim key-hint rows (↑/↓, ←/→
+   between entries, pgup/pgdn,
    home/end jump; q/esc/ctrl+o close — though Esc when idle with a previous
    user message instead *begins the backtrack preview* in place, the closing
    hint row saying so honestly (`q/ctrl+o to quit   esc to edit prev`, the
    key arm and the row sharing `App::overlay_esc_backtracks`), and while one
-   highlights a message the second hint row swaps to the backtrack keys;
+   highlights a message the second hint row swaps to the backtrack keys and
+   the first drops its entry step, ←/→ stepping the highlight there;
    `docs/backtrack.md`) — showing the **full conversation
    transcript**: `ui::transcript_lines`
    walks `history` (messages + each tool's *expanded* output) plus the live tail
@@ -3860,7 +3888,9 @@ but bug fixes still get a failing test first (TDD applies to fixes too).
   colours (`tool_waiting_color()` for a batch's not-yet-run `⎿ Waiting…` calls,
   `docs/parallel-tools.md`), the
   `⎿` peek prefix, the `(ctrl+o to expand)` hint), tool-view chrome
-  (`TOOL_VIEW_*`), the thinking stream (`REASONING_*` — it *borrows* the tool
+  (`TOOL_VIEW_*`, and the `PAGER_*` consts the Ctrl+O and Ctrl+D pagers
+  share: the pin's row floor, the agent title's separators, the counted
+  nouns), the thinking stream (`REASONING_*` — it *borrows* the tool
   cell's `TOOL_BULLET`/`TOOL_RESULT_PREFIX` while it runs rather than owning a
   glyph, so its own consts are the dim italic `reasoning_text_color()`/
   `REASONING_TEXT_MODIFIER` the chain-of-thought renders in, the

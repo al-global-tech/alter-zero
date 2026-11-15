@@ -215,13 +215,15 @@ impl DebugPage {
     }
 }
 
-/// Which way a ←/→ press in the Ctrl+D view steps between the page's
-/// entries (`docs/context.md`). The key records only the direction: where
-/// the neighbouring entry starts is a fact about the rendered page — its
-/// width, its wrapping — so the draw resolves it
-/// ([`App::resolve_debug_jump`]).
+/// Which way a ←/→ press in a full-screen pager steps between the page's
+/// entries — the Ctrl+D view's messages (`docs/context.md`) and the Ctrl+O
+/// transcript's cells (`docs/transcript-pager.md`). The key records only
+/// the direction: where the neighbouring entry starts is a fact about the
+/// rendered page — its width, its wrapping — so the draw resolves it
+/// ([`App::resolve_debug_jump`], [`App::resolve_tool_jump`]).
 ///
 /// [`App::resolve_debug_jump`]: crate::app::App::resolve_debug_jump
+/// [`App::resolve_tool_jump`]: crate::app::App::resolve_tool_jump
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryJump {
     /// ← — back to the start of the entry at the window's top, or to the

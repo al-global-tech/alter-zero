@@ -424,6 +424,137 @@ fn the_preview_requests_a_scroll_to_the_highlight_once_per_step() {
     assert!(app.take_backtrack_scroll(), "stepping requests another");
 }
 
+// ===== ←/→ between the transcript's entries (docs/transcript-pager.md) =====
+
+#[test]
+fn left_and_right_queue_a_step_between_the_transcripts_entries() {
+    // The Ctrl+D view's keys, meaning the same thing here: the key only
+    // says which way, and the draw — which has the page as built —
+    // resolves where the neighbouring entry starts.
+    let mut app = App::new();
+    app.on_key(ctrl('o'));
+    assert_eq!(app.on_key(key(KeyCode::Left)), Action::None);
+    assert_eq!(app.tool_jump, Some(EntryJump::Previous));
+    assert_eq!(app.on_key(key(KeyCode::Right)), Action::None);
+    assert_eq!(
+        app.tool_jump,
+        Some(EntryJump::Next),
+        "the newest press wins"
+    );
+}
+
+#[test]
+fn a_transcript_step_lands_on_the_neighbouring_entrys_header() {
+    // The entries open on these rows and the window's top row is the scroll
+    // offset: ← goes to the header above the top row — the start of the
+    // entry being read, else the one before it — and → to the next below.
+    let rows = [0, 6, 14, 30];
+    let mut app = App::new();
+    app.on_key(ctrl('o'));
+    app.settle_tool_scroll(40); // tail-following: the top row is 40
+    app.on_key(key(KeyCode::Left));
+    app.resolve_tool_jump(&rows, 40);
+    assert_eq!(app.tool_scroll, 30, "the last entry's header");
+    assert!(!app.tool_follow, "a step unpins the tail");
+    assert_eq!(app.tool_jump, None, "the step is spent");
+    app.on_key(key(KeyCode::Left));
+    app.resolve_tool_jump(&rows, 40);
+    assert_eq!(app.tool_scroll, 14);
+    // Deep inside a long output, ← opens that cell's own header first.
+    app.tool_scroll = 9;
+    app.on_key(key(KeyCode::Left));
+    app.resolve_tool_jump(&rows, 40);
+    assert_eq!(app.tool_scroll, 6);
+    app.on_key(key(KeyCode::Right));
+    app.resolve_tool_jump(&rows, 40);
+    assert_eq!(app.tool_scroll, 14);
+}
+
+#[test]
+fn a_tail_following_transcript_steps_from_its_current_end() {
+    // A transcript that grew under the overlay since its last draw is still
+    // read from its bottom while it follows, so ← measures from the new end.
+    let mut app = App::new();
+    app.on_key(ctrl('o'));
+    app.settle_tool_scroll(10);
+    app.on_key(key(KeyCode::Left));
+    app.resolve_tool_jump(&[0, 12, 18], 20);
+    assert_eq!(app.tool_scroll, 18);
+}
+
+#[test]
+fn a_transcript_step_past_either_end_stops_at_the_page_edge() {
+    let rows = [2, 10, 25];
+    let mut app = App::new();
+    app.on_key(ctrl('o'));
+    app.tool_follow = false;
+    app.tool_scroll = 1;
+    app.on_key(key(KeyCode::Left));
+    app.resolve_tool_jump(&rows, 20);
+    assert_eq!(app.tool_scroll, 0, "nothing above: the top");
+    // The last entries share the last page, so a header the window cannot
+    // put at its top lands on the end — and the end re-engages tail-follow.
+    app.tool_scroll = 10;
+    app.on_key(key(KeyCode::Right));
+    app.resolve_tool_jump(&rows, 20);
+    app.settle_tool_scroll(20);
+    assert_eq!(app.tool_scroll, 20);
+    assert!(app.tool_follow, "the end re-engages tail-follow");
+    app.tool_follow = false;
+    app.tool_scroll = 25;
+    app.on_key(key(KeyCode::Right));
+    app.resolve_tool_jump(&rows, 30);
+    app.settle_tool_scroll(30);
+    assert_eq!(app.tool_scroll, 30, "nothing below: the end");
+}
+
+#[test]
+fn no_pending_transcript_step_resolves_to_nothing() {
+    let mut app = App::new();
+    app.on_key(ctrl('o'));
+    app.tool_follow = false;
+    app.tool_scroll = 7;
+    app.resolve_tool_jump(&[0, 3], 20);
+    assert_eq!(app.tool_scroll, 7);
+    assert!(!app.tool_follow);
+}
+
+#[test]
+fn the_arrows_step_the_highlight_not_the_entries_while_previewing() {
+    // In a backtrack preview ←/→ already mean "the previous/next user
+    // message" (docs/backtrack.md) — they keep that meaning, and no entry
+    // step is left pending to move the page out from under the highlight.
+    let mut app = App::new();
+    exchange(&mut app, "one", "a");
+    exchange(&mut app, "two", "b");
+    app.on_key(key(KeyCode::Esc));
+    app.on_key(key(KeyCode::Esc));
+    assert_eq!(app.backtrack.selected, Some(1));
+    app.on_key(key(KeyCode::Left));
+    assert_eq!(app.backtrack.selected, Some(0), "← steps the highlight");
+    assert_eq!(app.tool_jump, None);
+    app.on_key(key(KeyCode::Right));
+    assert_eq!(app.backtrack.selected, Some(1), "→ steps it back");
+    assert_eq!(app.tool_jump, None);
+}
+
+#[test]
+fn a_pending_transcript_step_never_carries_over_to_another_open_or_a_preview() {
+    let mut app = App::new();
+    exchange(&mut app, "one", "a");
+    app.on_key(ctrl('o'));
+    app.on_key(key(KeyCode::Right));
+    app.on_key(ctrl('o')); // close
+    app.on_key(ctrl('o')); // reopen
+    assert_eq!(app.tool_jump, None, "a close drops it");
+    // A step pressed just before the preview begins must not fight the
+    // scroll that brings the highlight into view.
+    app.on_key(key(KeyCode::Left));
+    app.on_key(key(KeyCode::Esc)); // idle with a target: begins the preview
+    assert_eq!(app.backtrack.selected, Some(0));
+    assert_eq!(app.tool_jump, None, "the preview drops it");
+}
+
 #[test]
 fn ctrl_o_is_inert_while_the_picker_is_up() {
     // Both overlays share the alternate screen — the transcript view must

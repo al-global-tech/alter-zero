@@ -403,6 +403,12 @@ a screenful of reserved-but-empty rows on the most common open there is
 index is the slice offset, handed to `ratatui_image`'s
 `SlicedImage`/`SlicedProtocol` as a negative `SignedPosition`.
 
+The pager's **pinned header** (`docs/transcript-pager.md`) leans on the same
+property. A picture's rows are rows of the cell that shows it, so a window
+opening inside a tall read image gives its top row to `● Read(shot.png)` —
+and the picture simply draws from the row under it, whose carrier names the
+next row index (Phase 107c now counts 9 picture rows under that header).
+
 Slicing is also what gives **sixel and iTerm2** clipping at all — both decline
 to draw an image larger than the area they are given. `SlicedProtocol` strips
 sixel bands at render time and cuts an iTerm2 image into one protocol per row;

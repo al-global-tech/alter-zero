@@ -22,6 +22,14 @@ idle, empty composer, a previous user message exists:
   q / Ctrl+O     → cancel: close the overlay, conversation untouched
 ```
 
+Outside a preview ←/→ in the transcript overlay step between its **entries**
+instead — the previous or next message, tool call, thought
+(`docs/transcript-pager.md`). The preview's arms take the two keys first, so
+while a message is highlighted they mean what the table above says; the
+overlay's first hint row drops its `←/→ prev/next entry` for as long as the
+preview is up, and beginning a preview drops an entry step still waiting for
+its draw, which would otherwise move the page out from under the highlight.
+
 Priming is codex-faithful: **no timeout** (it persists until the second Esc or
 any other key), and **any other key un-primes** — the next keypress just does
 its normal job. The overlay preview can also be entered from an already-open

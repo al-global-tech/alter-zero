@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::assistant::expand_code_tabs;
 use super::file_cell::gutter_row_spans;
 use super::theme::*;
-use super::transcript::{labeled_separator, overlay_header};
+use super::transcript::{labeled_separator, overlay_header, pager_title};
 use super::wrap::{clamp_spans, cols, spans_cols, wrap_output, wrap_output_hanging, wrap_verbatim};
 use super::*;
 use crate::context::{ContextRole, ContextToolCall};
@@ -257,9 +257,9 @@ fn request_rows(call: &ContextToolCall, width: u16) -> Vec<Vec<Span<'static>>> {
     rows
 }
 
-/// `n` of `noun`, its plural a trailing `s` — every noun the view counts
+/// `n` of `noun`, its plural a trailing `s` — every noun the pagers count
 /// (message, tool call, image, token) is regular.
-fn counted(n: usize, noun: &str) -> String {
+pub(super) fn counted(n: usize, noun: &str) -> String {
     if n == 1 {
         format!("1 {noun}")
     } else {
@@ -390,7 +390,7 @@ fn build_context_body(app: &App, width: u16, count: &mut dyn FnMut(&str) -> usiz
             facts.push(token_estimate(tokens));
         }
         if !message.tool_calls.is_empty() {
-            facts.push(counted(message.tool_calls.len(), "tool call"));
+            facts.push(counted(message.tool_calls.len(), PAGER_NOUN_TOOL_CALL));
         }
         if !message.images.is_empty() {
             facts.push(counted(message.images.len(), "image"));
@@ -407,7 +407,7 @@ fn build_context_body(app: &App, width: u16, count: &mut dyn FnMut(&str) -> usiz
     }
     body.summary = Some(format!(
         "{}{CONTEXT_DETAIL_SEPARATOR}{}",
-        counted(index, "message"),
+        counted(index, PAGER_NOUN_MESSAGE),
         token_estimate(total)
     ));
     body
@@ -571,9 +571,9 @@ impl ContextCache {
 /// top row still says whose text it is. Nothing on the header row itself
 /// (already on top), nor once the entry has no body row left under the pin
 /// (the pin would sit over its spacer, a header stacked on the next one), nor
-/// in a window too short to give a row up ([`CONTEXT_PIN_MIN_ROWS`]).
+/// in a window too short to give a row up ([`PAGER_PIN_MIN_ROWS`]).
 fn pinned_header(headers: &[usize], total: usize, scroll: usize, rows: usize) -> Option<usize> {
-    if rows < CONTEXT_PIN_MIN_ROWS {
+    if rows < PAGER_PIN_MIN_ROWS {
         return None;
     }
     let next = headers.partition_point(|&row| row <= scroll);
@@ -581,23 +581,6 @@ fn pinned_header(headers: &[usize], total: usize, scroll: usize, rows: usize) ->
     // The row before the next entry (or the page's end) is this one's spacer.
     let end = headers.get(next).copied().unwrap_or(total);
     (current < scroll && scroll + 2 < end).then_some(current)
-}
-
-/// The title row's text: the page's spaced caps, then — inside an agent
-/// session view — whose window it is, the way the roster names an agent
-/// (`explore agent · Fetch the weather`). Nothing else on the page says it,
-/// and the lead's window and an agent's look alike.
-fn view_title(app: &App, title: &str) -> String {
-    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match app.viewed_agent() {
-        Some(run) => format!(
-            "{title}{CONTEXT_VIEW_AGENT_SEPARATOR}{}{CONTEXT_VIEW_AGENT_SUFFIX}\
-             {CONTEXT_VIEW_AGENT_SEPARATOR}{}",
-            flat(&run.agent_type),
-            flat(&run.description),
-        ),
-        None => title.to_string(),
-    }
 }
 
 /// Render the full-screen Ctrl+D view — the transcript pager's chrome over
@@ -625,7 +608,7 @@ pub fn render_context_view(area: Rect, buf: &mut Buffer, app: &App, body: &Debug
     ])
     .areas(area);
 
-    let title = view_title(
+    let title = pager_title(
         app,
         if classifier {
             CLASSIFIER_VIEW_TITLE

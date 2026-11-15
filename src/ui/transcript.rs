@@ -3,17 +3,26 @@
 //! [`TranscriptCache`] keeps a frozen prefix of per-item rendered rows so
 //! opening the overlay on a long session is O(viewport), not O(history).
 //! See `docs/tool-view-performance.md`.
+//!
+//! Beside the rows the same walk builds the page's **entry map**
+//! ([`EntryMap`]): the row every cell opens on and its header in one row.
+//! It is what lets the pager say where the reader is — the cell the window
+//! opens inside pinned over its top row, ←/→ stepping from cell to cell, the
+//! bottom rule counting the page — the Ctrl+D view's three aids
+//! (`docs/context.md`), for the transcript. See `docs/transcript-pager.md`.
 
-use super::agent::{AgentCellView, agent_cell_lines, agent_group_full_lines};
+use super::agent::{AgentCellView, agent_cell_lines, agent_group_cells};
+use super::assistant::expand_code_tabs;
 use super::cached_lines::CachedLines;
+use super::context_view::counted;
 use super::conversation::is_shell_header;
-use super::file_cell::draft_cell_lines;
+use super::file_cell::{draft_cell_lines, generating_call};
 use super::hook_cell::hook_report_full_lines;
 use super::message::{compaction_full_lines, hook_note_lines, user_stamp_lines};
 use super::reasoning::{reasoning_full_lines, reasoning_live_full_lines};
 use super::theme::*;
-use super::tool::tool_full_lines;
-use super::wrap::cols;
+use super::tool::{tool_full_lines, tool_header_pin};
+use super::wrap::{clamp_spans, cols, ellipsize, truncate_cols};
 use super::*;
 
 /// Build the full conversation transcript shown in the tool-output view: the
@@ -30,131 +39,499 @@ use super::*;
 /// **only** stamp displayed anywhere (AI replies, tools, and turn summaries
 /// record one but never show it; the inline view never shows any; see
 /// `docs/timestamps.md`).
+///
+/// [`transcript_page`]'s rows alone — what `/export` writes.
 #[must_use]
 pub fn transcript_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    transcript_build(app, width).0
+    transcript_page(app, width).lines
+}
+
+/// The whole transcript as one built [`TranscriptPage`]: [`transcript_lines`]'
+/// rows with the map of their entries. A fresh [`TranscriptCache`] refreshed
+/// once — the incremental build *is* the only transcript implementation (one
+/// code path, so the cached and from-scratch pages can never drift apart;
+/// the draw loop reuses a long-lived cache instead of paying this full
+/// build).
+#[must_use]
+pub fn transcript_page(app: &App, width: u16) -> TranscriptPage {
+    let mut cache = TranscriptCache::new();
+    cache.refresh(app, width);
+    TranscriptPage {
+        lines: cache.rows.owned_range(0..cache.rows.len()),
+        entries: cache.entries,
+    }
 }
 
 /// The line range the backtrack preview's highlighted user message occupies
 /// in [`transcript_lines`]'s output — the scroll-into-view target
 /// ([`backtrack_scroll`]); `None` when no preview is active. Computed by the
-/// same walk that styles the highlight (`transcript_build`), so the two can
-/// never drift. See `docs/backtrack.md`.
+/// same walk that styles the highlight (a fresh [`TranscriptCache`]), so the
+/// two can never drift. See `docs/backtrack.md`.
 #[must_use]
 pub fn transcript_selection(app: &App, width: u16) -> Option<Range<usize>> {
-    transcript_build(app, width).1
-}
-
-/// The single transcript walk behind [`transcript_lines`] and
-/// [`transcript_selection`]: a fresh [`TranscriptCache`] refreshed once — the
-/// incremental build *is* the only transcript implementation (one code path,
-/// so the cached and from-scratch renders can never drift apart; the draw loop
-/// reuses a long-lived cache instead of paying this full build).
-fn transcript_build(app: &App, width: u16) -> (Vec<Line<'static>>, Option<Range<usize>>) {
     let mut cache = TranscriptCache::new();
     cache.refresh(app, width);
-    (cache.rows.owned_range(0..cache.rows.len()), cache.selection)
+    cache.selection
+}
+
+/// One built page of the Ctrl+O pager — the transcript's rows and the map of
+/// the entries they hold: [`transcript_page`]'s whole conversation, or
+/// [`agent_transcript_page`]'s viewed agent. The Ctrl+D view's
+/// [`DebugBody`](super::DebugBody), for the transcript; the long-lived
+/// [`TranscriptCache`] holds the same two things compactly and paints through
+/// the same renderer.
+#[derive(Default)]
+pub struct TranscriptPage {
+    /// The page's rows, top to bottom.
+    pub lines: Vec<Line<'static>>,
+    /// Where each entry opens and ends, and its header in one row.
+    entries: EntryMap,
+}
+
+impl TranscriptPage {
+    /// The row each entry opens on, ascending — what ←/→ step between
+    /// ([`App::resolve_tool_jump`](crate::app::App::resolve_tool_jump)).
+    #[must_use]
+    pub fn entry_rows(&self) -> &[usize] {
+        self.entries.starts()
+    }
+
+    /// The header pinned over the top row of a window opening at `scroll`,
+    /// `rows` tall — [`EntryMap::pinned`], for the tests that read a pin
+    /// without painting a page.
+    #[cfg(test)]
+    pub(super) fn pinned(&self, scroll: usize, rows: usize) -> Option<Line<'_>> {
+        self.entries.pinned(scroll, rows)
+    }
+}
+
+/// What an entry adds to the bottom rule's summary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntryKind {
+    /// A user prompt or an assistant reply.
+    Message,
+    /// A tool call: a backend tool, a task call, a launched subagent.
+    Call,
+    /// Every other cell — a `!` command, a thought, a notice, a hook's run.
+    Other,
+}
+
+/// One entry as its walk step renders it, its rows counted inside that
+/// step's [`Block`].
+struct EntryDraft {
+    rows: Range<usize>,
+    /// The entry's header in one row — `None` for an entry whose first row
+    /// is its own text (a message, a notice), which has nothing to pin.
+    pin: Option<Line<'static>>,
+    kind: EntryKind,
+    /// Whether these rows carry on the entry flush above them instead of
+    /// opening one: a `!` command's output under its `! command` header.
+    continues: bool,
+}
+
+/// Rows with the entries they hold — what one step of the transcript walk
+/// renders, so the map is built by the very walk that builds the rows and
+/// the two can never disagree about where a cell is.
+#[derive(Default)]
+struct Block {
+    lines: Vec<Line<'static>>,
+    entries: Vec<EntryDraft>,
+}
+
+impl Block {
+    /// Append `lines` as one entry — a ←/→ stop that pins `pin`.
+    fn entry(&mut self, lines: Vec<Line<'static>>, pin: Option<Line<'static>>, kind: EntryKind) {
+        let start = self.lines.len();
+        self.lines.extend(lines);
+        self.entries.push(EntryDraft {
+            rows: start..self.lines.len(),
+            pin,
+            kind,
+            continues: false,
+        });
+    }
+
+    /// Append `lines` as an entry whose **first row is its header** — an
+    /// agent's `● Agent(…)`, a thought's `Thought for …`, a hook run's
+    /// `● Ran 1 Stop hook` — pinned as that row, cut with `…` at the width.
+    fn headed(&mut self, lines: Vec<Line<'static>>, width: u16, kind: EntryKind) {
+        let pin = lines
+            .first()
+            .map(|row| clamp_spans(row.spans.clone(), usize::from(width)));
+        self.entry(lines, pin, kind);
+    }
+
+    /// Append `lines` as the rest of the entry flush above them — a `!`
+    /// command's headerless output under its header (`docs/shell-command.md`).
+    fn continuation(&mut self, lines: Vec<Line<'static>>) {
+        let start = self.lines.len();
+        self.lines.extend(lines);
+        self.entries.push(EntryDraft {
+            rows: start..self.lines.len(),
+            pin: None,
+            kind: EntryKind::Other,
+            continues: true,
+        });
+    }
+
+    /// Append rows that belong to no entry — the banner, a turn's summary,
+    /// the pending backlog.
+    fn plain(&mut self, lines: impl IntoIterator<Item = Line<'static>>) {
+        self.lines.extend(lines);
+    }
+
+    /// Append `lines` to the entry just pushed — the pictures a cell shows
+    /// under itself, which scroll and pin with it (`docs/images.md`).
+    fn extend_last(&mut self, lines: Vec<Line<'static>>) {
+        if lines.is_empty() {
+            return;
+        }
+        self.lines.extend(lines);
+        if let Some(last) = self.entries.last_mut() {
+            last.rows.end = self.lines.len();
+        }
+    }
+
+    /// The blank row that follows a cell.
+    fn spacer(&mut self) {
+        self.lines.push(Line::default());
+    }
+
+    /// Append `other` under this block, its entries moving down with its rows.
+    fn append(&mut self, other: Self) {
+        let base = self.lines.len();
+        self.lines.extend(other.lines);
+        self.entries
+            .extend(other.entries.into_iter().map(|mut draft| {
+                draft.rows = draft.rows.start + base..draft.rows.end + base;
+                draft
+            }));
+    }
+}
+
+/// The map of a transcript page's **entries** — the cells a reader moves
+/// between: a message, a tool call over its output, a `!` command, a thought,
+/// an agent's cell, a notice. Three things read it, all through the pager
+/// (`docs/transcript-pager.md`): the header pinned over the window's top row
+/// ([`Self::pinned`]), the ←/→ step ([`Self::starts`]) and the bottom rule's
+/// count ([`Self::summary`]).
+///
+/// Built beside the rows, by the same walk. The headers live in a
+/// [`CachedLines`] of their own — one row a pinning entry — so the map of a
+/// long session costs about its headers' text, like the rows it describes.
+#[derive(Default)]
+pub(super) struct EntryMap {
+    /// The row each entry opens on, ascending.
+    starts: Vec<usize>,
+    /// Per entry, beside `starts`.
+    spans: Vec<EntrySpan>,
+    /// The entries' one-row headers; an entry names its row here.
+    pins: CachedLines,
+    /// How many entries are messages, and how many tool calls.
+    messages: usize,
+    calls: usize,
+}
+
+/// See [`EntryMap`].
+struct EntrySpan {
+    /// One past the entry's last row — the blank spacer after it excluded.
+    end: usize,
+    /// Its header's row in [`EntryMap::pins`], when it has one to pin.
+    pin: Option<usize>,
+}
+
+/// Where an [`EntryMap`] stood: what a rebuilt live tail rewinds it to
+/// ([`EntryMap::rewind`]).
+#[derive(Clone, Copy, Default)]
+struct EntryMark {
+    entries: usize,
+    pins: usize,
+    /// The last entry's end — a tail can carry that entry on (a running `!`
+    /// command's output under its committed header).
+    last_end: usize,
+    messages: usize,
+    calls: usize,
+}
+
+impl EntryMap {
+    /// Map `drafts`, whose rows start at row `base` of the page.
+    fn extend(&mut self, base: usize, drafts: Vec<EntryDraft>) {
+        for draft in drafts {
+            let (start, end) = (base + draft.rows.start, base + draft.rows.end);
+            // Rows flush under the entry above them are more of that entry.
+            // (With nothing above to carry on — a headerless cell that lost
+            // its header — they stand as an entry of their own, pinning
+            // nothing.)
+            if draft.continues
+                && let Some(last) = self.spans.last_mut()
+                && last.end == start
+            {
+                last.end = end;
+                continue;
+            }
+            if start == end {
+                continue;
+            }
+            let pin = draft.pin.map(|line| {
+                let row = self.pins.len();
+                self.pins.extend([line]);
+                row
+            });
+            match draft.kind {
+                EntryKind::Message => self.messages += 1,
+                EntryKind::Call => self.calls += 1,
+                EntryKind::Other => {}
+            }
+            self.starts.push(start);
+            self.spans.push(EntrySpan { end, pin });
+        }
+    }
+
+    /// Where the map stands now.
+    fn mark(&self) -> EntryMark {
+        EntryMark {
+            entries: self.starts.len(),
+            pins: self.pins.len(),
+            last_end: self.spans.last().map_or(0, |span| span.end),
+            messages: self.messages,
+            calls: self.calls,
+        }
+    }
+
+    /// Drop everything mapped since `mark` — the live tail's entries, and
+    /// whatever the tail added to the entry it carried on.
+    fn rewind(&mut self, mark: EntryMark) {
+        self.starts.truncate(mark.entries);
+        self.spans.truncate(mark.entries);
+        self.pins.truncate(mark.pins);
+        if let Some(last) = self.spans.last_mut() {
+            last.end = mark.last_end;
+        }
+        self.messages = mark.messages;
+        self.calls = mark.calls;
+    }
+
+    /// The row each entry opens on, ascending.
+    pub(super) fn starts(&self) -> &[usize] {
+        &self.starts
+    }
+
+    /// The header to **pin** over the top row of a window opening at
+    /// `scroll`, `rows` tall: the entry the window opens inside, while its
+    /// own first row is scrolled off above — so deep in a command's output
+    /// the top row still says which command printed it. The Ctrl+D view's
+    /// rule (`pinned_header`, `docs/context.md`), over entries whose
+    /// headers can run to several rows: nothing on the entry's first row
+    /// (its header is already on top), nor on its last (the pin would cover
+    /// the only row of it left, a header stacked on the next cell), nor in
+    /// a window too short to give a row up ([`PAGER_PIN_MIN_ROWS`]), nor for
+    /// an entry with no header apart from its text.
+    pub(super) fn pinned(&self, scroll: usize, rows: usize) -> Option<Line<'_>> {
+        if rows < PAGER_PIN_MIN_ROWS {
+            return None;
+        }
+        let index = self
+            .starts
+            .partition_point(|&start| start <= scroll)
+            .checked_sub(1)?;
+        let span = &self.spans[index];
+        if self.starts[index] == scroll || scroll + 1 >= span.end {
+            return None;
+        }
+        let pin = span.pin?;
+        self.pins.range(pin..pin + 1).pop()
+    }
+
+    /// The lead of the bottom rule: `9 messages · 14 tool calls` — what the
+    /// page holds, the Ctrl+D rule's `5 messages · ≈1.2k tokens` for the
+    /// transcript. A count of nothing is left out; `None` with neither.
+    fn summary(&self) -> Option<String> {
+        let counts: Vec<String> = [
+            (self.messages, PAGER_NOUN_MESSAGE),
+            (self.calls, PAGER_NOUN_TOOL_CALL),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, noun)| counted(count, noun))
+        .collect();
+        (!counts.is_empty()).then(|| counts.join(CONTEXT_DETAIL_SEPARATOR))
+    }
+}
+
+/// A `!` shell cell's header **in one row** — what the pager pins while the
+/// window opens inside the command's output: the dark `! command` line
+/// itself when the command fits it, else its first line cut with `…`.
+fn shell_header_pin(command: &str, width: u16) -> Line<'static> {
+    let room = usize::from(width.saturating_sub(BULLET_WIDTH).max(1));
+    let command = expand_code_tabs(command);
+    let first = command.split('\n').next().unwrap_or_default();
+    let shown = if first.len() == command.len() {
+        ellipsize(first, room)
+    } else {
+        let kept = truncate_cols(first, room.saturating_sub(cols(TOOL_HEADER_ELLIPSIS)));
+        format!("{}{TOOL_HEADER_ELLIPSIS}", kept.trim_end())
+    };
+    let row = message_lines(Role::Shell, &shown, width)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    // The dark line is the row's own style; keep it over the clamp, which
+    // only bites on a terminal narrower than the bullet.
+    let style = row.style;
+    clamp_spans(row.spans, usize::from(width)).style(style)
 }
 
 /// One history item's transcript rows — the message (or the tool's *expanded*
-/// output, or a summary/background notice) plus its trailing blank spacer,
-/// self-contained so [`TranscriptCache`] can render each committed item
-/// exactly once and only ever append. The spacer is skipped after a shell
-/// command's header ([`is_shell_header`]): its tool's `⎿` output sits flush
-/// below it, whether that tool is already in history or still the running
-/// live tail, so the overlay renders the same exec cell as the inline view.
+/// output, or a summary/background notice) plus its trailing blank spacer —
+/// with the entries they hold, self-contained so [`TranscriptCache`] can
+/// render each committed item exactly once and only ever append. The spacer
+/// is skipped after a shell command's header ([`is_shell_header`]): its
+/// tool's `⎿` output sits flush below it, whether that tool is already in
+/// history or still the running live tail, so the overlay renders the same
+/// exec cell as the inline view — and the map reads the pair as one entry.
 ///
 /// The second value is `Some(message-row count)` for a **user** message — the
 /// span the Esc-Esc backtrack preview reverses (its timestamp line below stays
 /// normal; see `docs/backtrack.md`) — `None` for everything else.
-fn transcript_item_lines(
+fn transcript_item_block(
     item: &HistoryItem,
     width: u16,
     paths: &PathDisplay,
-) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut lines = Vec::new();
+) -> (Block, Option<usize>) {
+    let mut block = Block::default();
     let mut user_rows = None;
     match item {
         HistoryItem::Message(m) => {
-            let message = message_lines(m.role, &m.text, width);
-            if m.role == Role::User {
-                user_rows = Some(message.len());
-            }
-            lines.extend(message);
-            if m.role == Role::User {
-                lines.extend(user_stamp_lines(&m.timestamp, width));
-            }
+            let mut lines = message_lines(m.role, &m.text, width);
+            let (pin, kind) = match m.role {
+                Role::User => {
+                    user_rows = Some(lines.len());
+                    lines.extend(user_stamp_lines(&m.timestamp, width));
+                    (None, EntryKind::Message)
+                }
+                Role::Assistant => (None, EntryKind::Message),
+                // The dark `! command` line heads the exec cell whose output
+                // the next item — its headerless tool — carries on.
+                Role::Shell => (Some(shell_header_pin(&m.text, width)), EntryKind::Other),
+                Role::Error | Role::System => (None, EntryKind::Other),
+            };
+            block.entry(lines, pin, kind);
         }
-        HistoryItem::Tool(t) => lines.extend(tool_full_lines(t, width, paths)),
+        HistoryItem::Tool(t) if t.shell => {
+            block.continuation(tool_full_lines(t, width, paths));
+        }
+        HistoryItem::Tool(t) => block.entry(
+            tool_full_lines(t, width, paths),
+            Some(tool_header_pin(t, width, paths)),
+            EntryKind::Call,
+        ),
         // A task call is invisible inline but the transcript is the full
         // record: expand it as an ordinary tool cell —
         // `● TaskCreate(subject)` over its `⎿` result (docs/task-tools.md).
-        HistoryItem::TaskCall(t) => lines.extend(tool_full_lines(&t.as_tool_call(), width, paths)),
-        HistoryItem::Summary(s) => lines.extend(summary_lines(s, width)),
-        HistoryItem::Background(n) => lines.extend(background_notice_lines(n, width)),
+        HistoryItem::TaskCall(t) => {
+            let call = t.as_tool_call();
+            block.entry(
+                tool_full_lines(&call, width, paths),
+                Some(tool_header_pin(&call, width, paths)),
+                EntryKind::Call,
+            );
+        }
+        // Turn meta, not a cell: nothing to step onto, nothing to pin.
+        HistoryItem::Summary(s) => block.plain(summary_lines(s, width)),
+        // A notice is all headline — a stop, with no body to pin over.
+        HistoryItem::Background(n) => {
+            block.entry(background_notice_lines(n, width), None, EntryKind::Other)
+        }
         // The transcript expands the group into one `● Agent({description})`
         // cell per subagent — prompt, nested tool headers, response, and the
         // Done/Interrupted footer (docs/agent-tool.md); the inline view shows
-        // the collapsed tree cell.
-        HistoryItem::AgentGroup(g) => lines.extend(agent_group_full_lines(g, width, paths)),
-        HistoryItem::AgentNotice(n) => lines.extend(agent_notice_lines(n, width)),
+        // the collapsed tree cell. Each is an entry of its own.
+        HistoryItem::AgentGroup(g) => {
+            for (i, cell) in agent_group_cells(g, width, paths).into_iter().enumerate() {
+                if i > 0 {
+                    block.spacer();
+                }
+                block.headed(cell, width, EntryKind::Call);
+            }
+        }
+        HistoryItem::AgentNotice(n) => {
+            block.entry(agent_notice_lines(n, width), None, EntryKind::Other);
+        }
         // The transcript expands the marker with its summary body — the
         // inline view keeps it collapsed (docs/compact.md).
-        HistoryItem::Compaction(c) => lines.extend(compaction_full_lines(c, width)),
+        HistoryItem::Compaction(c) => {
+            block.headed(compaction_full_lines(c, width), width, EntryKind::Other);
+        }
         // The transcript is where a thought's whole chain-of-thought lives —
         // inline it is the one collapsed line (docs/thinking-stream.md).
-        HistoryItem::Reasoning(r) => lines.extend(reasoning_full_lines(r, width)),
+        HistoryItem::Reasoning(r) => {
+            block.headed(reasoning_full_lines(r, width), width, EntryKind::Other);
+        }
         // What the hooks said, expanded — each hook that ran and what it
         // said (docs/hooks.md *The hook-run cell*); a note without a report
         // keeps its label over the text the model read.
-        HistoryItem::HookNote(n) => match &n.report {
-            Some(report) => lines.extend(hook_report_full_lines(report, width)),
-            None => lines.extend(hook_note_lines(n, width)),
-        },
+        HistoryItem::HookNote(n) => {
+            let lines = match &n.report {
+                Some(report) => hook_report_full_lines(report, width),
+                None => hook_note_lines(n, width),
+            };
+            block.headed(lines, width, EntryKind::Other);
+        }
     }
     // The transcript draws the same pictures the inline view does — the
     // reserved rows are ordinary lines, so the overlay's paint stamps them
-    // exactly as scrollback's does (`docs/images.md`).
-    lines.extend(super::image::image_block_lines(item, width));
+    // exactly as scrollback's does (`docs/images.md`). They are rows of the
+    // cell that shows them.
+    block.extend_last(super::image::image_block_lines(item, width));
     if !is_shell_header(item) {
-        lines.push(Line::default());
+        block.spacer();
     }
-    (lines, user_rows)
+    (block, user_rows)
 }
 
 /// The Ctrl+O transcript of the **viewed agent's** session
 /// (`docs/agent-tool.md`), or `None` when no agent view is up (the caller
 /// falls back to the main [`TranscriptCache`]). The banner over the agent's
 /// items (tools expanded, exactly like the main walk) and its live tail —
-/// the in-progress reply and the live tool queue. Built fresh per draw: an
-/// agent transcript is bounded by one task's work, so the incremental cache
-/// isn't warranted.
+/// the in-progress reply and the live tool queue — mapped the way the main
+/// page is, so the pager pins and steps through an agent's cells too. Built
+/// fresh per draw: an agent transcript is bounded by one task's work, so the
+/// incremental cache isn't warranted.
 #[must_use]
-pub fn agent_transcript_lines(app: &App, width: u16) -> Option<Vec<Line<'static>>> {
+pub fn agent_transcript_page(app: &App, width: u16) -> Option<TranscriptPage> {
     let run = app.viewed_agent()?;
-    let mut lines = header_lines(app, width);
-    lines.push(Line::default());
-    let chrome_rows = lines.len();
+    let paths = app.path_display();
+    let mut page = Block::default();
+    page.plain(header_lines(app, width));
+    page.spacer();
+    let chrome_rows = page.lines.len();
     for item in &run.history {
-        let (rows, _) = transcript_item_lines(item, width, app.path_display());
-        lines.extend(rows);
+        page.append(transcript_item_block(item, width, paths).0);
     }
     if let Some(text) = run.streaming.as_deref().filter(|text| !text.is_empty()) {
-        lines.extend(message_lines(Role::Assistant, text, width));
-        lines.push(Line::default());
+        page.entry(
+            message_lines(Role::Assistant, text, width),
+            None,
+            EntryKind::Message,
+        );
+        page.spacer();
     }
     // The agent's open thinking phase, whole — the main tail's order and its
     // reason: the pager has no row budget, unlike the strip's windowed block
     // (`docs/thinking-stream.md`, `docs/agent-view-streaming.md`).
     if let Some(text) = run.reasoning() {
-        lines.extend(reasoning_live_full_lines(text, width));
-        lines.push(Line::default());
+        page.headed(
+            reasoning_live_full_lines(text, width),
+            width,
+            EntryKind::Other,
+        );
+        page.spacer();
     }
-    lines.extend(live_call_full_lines(
+    page.append(live_calls_block(
         &run.tool_queue,
         run.drafts(),
         width,
-        app.path_display(),
+        paths,
     ));
     // …and what the user typed into this agent while it works — the messages
     // waiting for its next round boundary **and** the Tab follow-up turns
@@ -164,16 +541,28 @@ pub fn agent_transcript_lines(app: &App, width: u16) -> Option<Vec<Line<'static>
     // reads the viewed agent's own sets, so this is that agent's backlog, not
     // the session's.
     if !run.queued.is_empty() || !run.followups.is_empty() {
-        lines.extend(queued_lines(app, width));
-        lines.push(Line::default());
+        page.plain(queued_lines(app, width));
+        page.spacer();
     }
-    if lines.len() == chrome_rows {
-        lines.push(Line::from(Span::styled(
+    if page.lines.len() == chrome_rows {
+        page.plain([Line::from(Span::styled(
             TOOL_VIEW_EMPTY.to_string(),
             Style::new().fg(tool_dim_color()),
-        )));
+        ))]);
     }
-    Some(lines)
+    let mut entries = EntryMap::default();
+    entries.extend(0, page.entries);
+    Some(TranscriptPage {
+        lines: page.lines,
+        entries,
+    })
+}
+
+/// [`agent_transcript_page`]'s rows alone — what `/export` writes from inside
+/// an agent session view.
+#[must_use]
+pub fn agent_transcript_lines(app: &App, width: u16) -> Option<Vec<Line<'static>>> {
+    agent_transcript_page(app, width).map(|page| page.lines)
 }
 
 /// The pager's scrolling-body height: the screen less the title + footer chrome.
@@ -213,9 +602,12 @@ pub fn tool_view_max_scroll(app: &App, width: u16, screen_height: u16) -> usize 
 /// interrupt-undo pop) bumps [`App::history_generation`]. That makes
 /// `(generation, width)` pin the **frozen prefix** exactly: the first `frozen_rows`
 /// holds the banner chrome plus every committed item, rendered once
-/// (`transcript_item_lines`); each refresh truncates the volatile live tail
+/// (`transcript_item_block`); each refresh truncates the volatile live tail
 /// (in-progress reply, live tool queue, queued backlog) off the end and
-/// re-renders just that. The Esc-Esc backtrack highlight — REVERSED rows
+/// re-renders just that. The page's `EntryMap` rides the same split: the
+/// frozen items are mapped once, as they are rendered, and a refresh rewinds
+/// the map to the frozen prefix's mark before mapping the new tail
+/// (`docs/transcript-pager.md`). The Esc-Esc backtrack highlight — REVERSED rows
 /// *inside* the frozen prefix — is applied as an in-place style diff
 /// (`Self::restyle_selection`), never a re-render. A cheap `TranscriptSig`
 /// short-circuits the refresh entirely while nothing changed, so a scroll
@@ -243,8 +635,13 @@ pub struct TranscriptCache {
     frozen_rows: usize,
     /// Per rendered history item: its row count (for selection offsets) and,
     /// for a user message, the reversible message-row span of the backtrack
-    /// preview ([`transcript_item_lines`]).
+    /// preview (`transcript_item_block`).
     items: Vec<RenderedItem>,
+    /// The map of the page's entries, built beside `rows` by the same walk.
+    entries: EntryMap,
+    /// Where `entries` stood at the end of the frozen prefix — what a
+    /// rebuilt live tail rewinds it to.
+    frozen_entries: EntryMark,
     /// The frozen rows currently carrying the backtrack preview's REVERSED
     /// styling, so a selection step can undo exactly what it applied.
     reversed: Option<Range<usize>>,
@@ -425,28 +822,44 @@ impl TranscriptCache {
             self.chrome_rows = self.rows.len();
             self.frozen_rows = self.chrome_rows;
             self.items.clear();
+            self.entries = EntryMap::default();
             self.reversed = None;
         } else if self.items.len() == app.history.len() {
             return false;
         } else {
-            self.rows.truncate(self.frozen_rows);
+            self.drop_tail();
         }
         // Append the not-yet-rendered items (all of them after a reset). The
         // generation guarantees the cached prefix is a prefix of `history`.
         for item in app.history.get(self.items.len()..).unwrap_or(&[]) {
-            let (rows, user_rows) = transcript_item_lines(item, width, app.path_display());
+            let (block, user_rows) = transcript_item_block(item, width, app.path_display());
             self.items.push(RenderedItem {
-                rows: rows.len(),
+                rows: block.lines.len(),
                 user_rows,
             });
-            self.frozen_rows += rows.len();
-            self.rows.extend(rows);
+            self.frozen_rows += block.lines.len();
+            self.push_block(block);
             #[cfg(test)]
             {
                 self.item_renders += 1;
             }
         }
+        self.frozen_entries = self.entries.mark();
         true
+    }
+
+    /// Drop the volatile live tail — its rows, and its entries with them —
+    /// leaving the frozen prefix exactly as it was rendered.
+    fn drop_tail(&mut self) {
+        self.rows.truncate(self.frozen_rows);
+        self.entries.rewind(self.frozen_entries);
+    }
+
+    /// Append a rendered block: its rows, and its entries at the rows they
+    /// land on.
+    fn push_block(&mut self, block: Block) {
+        self.entries.extend(self.rows.len(), block.entries);
+        self.rows.extend(block.lines);
     }
 
     /// Apply the backtrack preview's REVERSED highlight to the selected user
@@ -488,18 +901,27 @@ impl TranscriptCache {
     /// ([`queued_lines`]' inset rows, docs/queue.md), and the placeholder when
     /// nothing at all follows the banner.
     fn build_tail(&mut self, app: &App, width: u16) {
+        let paths = app.path_display();
+        let mut tail = Block::default();
         if let Some(text) = app.streaming_text()
             && !text.is_empty()
         {
-            self.rows
-                .extend(message_lines(Role::Assistant, text, width));
-            self.rows.extend([Line::default()]);
+            tail.entry(
+                message_lines(Role::Assistant, text, width),
+                None,
+                EntryKind::Message,
+            );
+            tail.spacer();
         }
         // An open thinking phase, whole (the pager has no row budget, unlike
         // the strip's windowed block) — docs/thinking-stream.md.
         if let Some(text) = app.reasoning() {
-            self.rows.extend(reasoning_live_full_lines(text, width));
-            self.rows.extend([Line::default()]);
+            tail.headed(
+                reasoning_live_full_lines(text, width),
+                width,
+                EntryKind::Other,
+            );
+            tail.spacer();
         }
         // The live agent group's members expand as their own `● Agent(…)`
         // cells — activity live — before the tool queue, mirroring the strip's
@@ -507,25 +929,26 @@ impl TranscriptCache {
         if let Some(live) = app.agent_group() {
             for id in &live.ids {
                 if let Some(run) = app.agent(id) {
-                    self.rows.extend(agent_cell_lines(
-                        &AgentCellView::of_run(run),
+                    tail.headed(
+                        agent_cell_lines(&AgentCellView::of_run(run), width, paths),
                         width,
-                        app.path_display(),
-                    ));
-                    self.rows.extend([Line::default()]);
+                        EntryKind::Call,
+                    );
+                    tail.spacer();
                 }
             }
         }
-        self.rows.extend(live_call_full_lines(
+        tail.append(live_calls_block(
             app.tool_queue(),
             app.tool_drafts(),
             width,
-            app.path_display(),
+            paths,
         ));
         if !app.queued.is_empty() || !app.steered.is_empty() {
-            self.rows.extend(queued_lines(app, width));
-            self.rows.extend([Line::default()]);
+            tail.plain(queued_lines(app, width));
+            tail.spacer();
         }
+        self.push_block(tail);
         if self.rows.len() == self.chrome_rows {
             self.rows.extend([Line::from(Span::styled(
                 TOOL_VIEW_EMPTY.to_string(),
@@ -545,7 +968,7 @@ impl TranscriptCache {
         self.expanded = None;
         if !self.ensure_frozen(app, width) {
             // Only the volatile tail changed: drop it, keep the frozen prefix.
-            self.rows.truncate(self.frozen_rows);
+            self.drop_tail();
         }
         self.restyle_selection(app);
         self.build_tail(app, width);
@@ -576,7 +999,23 @@ impl TranscriptCache {
         let body_rows = tool_view_body_rows(area.height);
         let scroll = app.tool_scroll.min(count.saturating_sub(body_rows));
         let end = scroll.saturating_add(body_rows).min(count);
-        render_tool_view_window(area, buf, app, count, self.rows.range(scroll..end));
+        render_tool_view_window(
+            area,
+            buf,
+            app,
+            count,
+            self.rows.range(scroll..end),
+            &self.entries,
+        );
+    }
+
+    /// The row each of the page's entries opens on, ascending, rebuilding
+    /// first only if stale — what the draw resolves a ←/→ step against
+    /// ([`App::resolve_tool_jump`](crate::app::App::resolve_tool_jump)), the
+    /// same build the render then paints.
+    pub fn entry_rows(&mut self, app: &App, width: u16) -> &[usize] {
+        self.refresh(app, width);
+        self.entries.starts()
     }
 
     /// The cached row count (for the scroll clamp) — no borrow held.
@@ -597,39 +1036,47 @@ impl TranscriptCache {
 /// whole file it streamed under its `Waiting…`/`Running…` corner — then each
 /// call still being generated, every line so far (`docs/write-streaming.md`).
 /// The one walk the main transcript's tail and an agent's share, so the two
-/// pagers show a streaming file alike.
-fn live_call_full_lines(
+/// pagers show a streaming file alike — each cell an entry pinning its
+/// header, except a running `!` command's, whose header is the history's
+/// last item: its rows carry that entry on.
+fn live_calls_block(
     queue: &VecDeque<ToolCall>,
     drafts: &crate::app::ToolDrafts,
     width: u16,
     paths: &PathDisplay,
-) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+) -> Block {
+    let mut block = Block::default();
     let mut adopted = drafts.queued();
     for tool in queue {
         let draft = crate::app::previewed_display(&tool.name)
             .then(|| adopted.next())
             .flatten();
-        match draft {
+        let lines = match draft {
             Some(draft) if matches!(tool.status, ToolStatus::Waiting | ToolStatus::Running) => {
-                lines.extend(draft_cell_lines(
-                    draft,
-                    Some(tool),
-                    None,
-                    width,
-                    paths,
-                    true,
-                ));
+                draft_cell_lines(draft, Some(tool), None, width, paths, true)
             }
-            _ => lines.extend(tool_full_lines(tool, width, paths)),
+            _ => tool_full_lines(tool, width, paths),
+        };
+        if tool.shell {
+            block.continuation(lines);
+        } else {
+            block.entry(
+                lines,
+                Some(tool_header_pin(tool, width, paths)),
+                EntryKind::Call,
+            );
         }
-        lines.push(Line::default());
+        block.spacer();
     }
     for draft in drafts.previews() {
-        lines.extend(draft_cell_lines(draft, None, None, width, paths, true));
-        lines.push(Line::default());
+        block.entry(
+            draft_cell_lines(draft, None, None, width, paths, true),
+            Some(tool_header_pin(&generating_call(draft), width, paths)),
+            EntryKind::Call,
+        );
+        block.spacer();
     }
-    lines
+    block
 }
 
 /// Where the transcript scroll must sit to show `target` in a `viewport`-row
@@ -680,9 +1127,28 @@ pub fn backtrack_scroll(app: &App, width: u16, screen_height: u16) -> Option<usi
 
 /// The pager's title row: `/ ` tiled across the width (a `/` on every even
 /// column) with the spaced-caps `/ T R A N S C R I P T` overlaid from the left
-/// edge, all dim — codex's transcript overlay header.
-fn tool_view_header(width: u16) -> Line<'static> {
-    overlay_header(TOOL_VIEW_TITLE, width)
+/// edge, all dim — codex's transcript overlay header — going on to name the
+/// agent inside an agent session view ([`pager_title`]).
+fn tool_view_header(app: &App, width: u16) -> Line<'static> {
+    overlay_header(&pager_title(app, TOOL_VIEW_TITLE), width)
+}
+
+/// A pager's title text: the page's spaced caps, then — inside an agent
+/// session view — whose page it is, the way the roster names an agent
+/// (`explore agent · Fetch the weather`). Nothing else on the page says it,
+/// and the lead's page and an agent's look alike — the transcript's as much
+/// as the Ctrl+D view's, which is why both title their page through this.
+pub(super) fn pager_title(app: &App, title: &str) -> String {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match app.viewed_agent() {
+        Some(run) => format!(
+            "{title}{PAGER_AGENT_SEPARATOR}{}{PAGER_AGENT_SUFFIX}\
+             {PAGER_AGENT_SEPARATOR}{}",
+            flat(&run.agent_type),
+            flat(&run.description),
+        ),
+        None => title.to_string(),
+    }
 }
 
 /// A full-screen overlay's title row: the slash tiling with the spaced-caps
@@ -707,18 +1173,14 @@ pub(super) fn overlay_header(title: &str, width: u16) -> Line<'static> {
     Line::from(Span::styled(text, Style::new().fg(tool_dim_color())))
 }
 
-/// The pager's bottom rule: a dim `─` separator carrying the scroll position
+/// A pager's bottom rule: a dim `─` separator carrying the scroll position
 /// as a right-aligned ` {pct}% ` one dash in from the right edge — 0% at the
 /// top, 100% at the bottom (or whenever everything fits) — codex's transcript
-/// overlay bottom bar.
-pub(super) fn tool_view_separator(width: u16, scroll: usize, max: usize) -> Line<'static> {
-    labeled_separator(width, scroll, max, None)
-}
-
-/// [`tool_view_separator`] with a `lead` set into the rule's left end, one
-/// dash in — the Ctrl+D view's `5 messages · ≈1.2k tokens` summary
-/// (`docs/context.md`). The percentage keeps its place; a lead the rule
-/// cannot hold beside it, a dash between them, is left out whole rather
+/// overlay bottom bar — with a `lead` set into the rule's left end, one dash
+/// in: the page's summary, the Ctrl+D view's `5 messages · ≈1.2k tokens`
+/// (`docs/context.md`) and the transcript's `9 messages · 14 tool calls`
+/// (`docs/transcript-pager.md`). The percentage keeps its place; a lead the
+/// rule cannot hold beside it, a dash between them, is left out whole rather
 /// than cut.
 pub(super) fn labeled_separator(
     width: u16,
@@ -774,23 +1236,36 @@ fn rule_with_labels(width: u16, lead: Option<&str>, label: &str) -> Line<'static
 /// the slash-tiled title row, then the scrolling conversation transcript
 /// (messages + every tool call's full output), windowed by `App::tool_scroll`
 /// (clamped so it can't run past the end) with `~` filler on the body rows
-/// past its end, then the percentage separator and the dim key-hint rows.
+/// past its end, then the percentage separator and the dim key-hint rows —
+/// with the Ctrl+D view's way-finding over it (`docs/transcript-pager.md`):
+/// the cell the window opens inside pinned over its top row
+/// (`EntryMap::pinned`) and the page's count set into the bottom rule.
 /// Pure — `term.rs` paints this onto the overlay.
-pub fn render_tool_view(area: Rect, buf: &mut Buffer, app: &App, lines: &[Line<'static>]) {
+pub fn render_tool_view(area: Rect, buf: &mut Buffer, app: &App, page: &TranscriptPage) {
     let body_rows = tool_view_body_rows(area.height);
-    let scroll = app.tool_scroll.min(lines.len().saturating_sub(body_rows));
-    let visible = lines.iter().skip(scroll).take(body_rows).cloned().collect();
-    render_tool_view_window(area, buf, app, lines.len(), visible);
+    let scroll = app
+        .tool_scroll
+        .min(page.lines.len().saturating_sub(body_rows));
+    let visible = page
+        .lines
+        .iter()
+        .skip(scroll)
+        .take(body_rows)
+        .cloned()
+        .collect();
+    render_tool_view_window(area, buf, app, page.lines.len(), visible, &page.entries);
 }
 
 /// The shared pager chrome and body painter. The compact cache supplies a
-/// borrowed viewport; the standalone renderer supplies owned rows.
-fn render_tool_view_window(
+/// borrowed viewport; the standalone renderer supplies owned rows — and
+/// either hands over the page's entry map, so both pin and count alike.
+fn render_tool_view_window<'a>(
     area: Rect,
     buf: &mut Buffer,
     app: &App,
     line_count: usize,
-    mut visible: Vec<Line<'_>>,
+    mut visible: Vec<Line<'a>>,
+    entries: &'a EntryMap,
 ) {
     let [title_area, body_area, sep_area, hints_area] = Layout::vertical([
         Constraint::Length(TOOL_VIEW_TITLE_ROWS),
@@ -800,29 +1275,49 @@ fn render_tool_view_window(
     ])
     .areas(area);
 
-    Paragraph::new(tool_view_header(area.width)).render(title_area, buf);
+    Paragraph::new(tool_view_header(app, area.width)).render(title_area, buf);
 
     // The caller builds rows at the full width, which this split preserves.
-    let max = line_count.saturating_sub(body_area.height as usize);
+    let rows = body_area.height as usize;
+    let max = line_count.saturating_sub(rows);
     let scroll = app.tool_scroll.min(max);
-    while (visible.len() as u16) < body_area.height {
+    // Scrolled inside a cell, its header takes the top row: the command, the
+    // agent, the thought the rows under it belong to.
+    if let (Some(pin), Some(top)) = (entries.pinned(scroll, rows), visible.first_mut()) {
+        *top = pin;
+    }
+    while visible.len() < rows {
         visible.push(Line::from(TOOL_VIEW_FILL));
     }
     Paragraph::new(visible).render(body_area, buf);
 
-    Paragraph::new(tool_view_separator(area.width, scroll, max)).render(sep_area, buf);
+    Paragraph::new(labeled_separator(
+        area.width,
+        scroll,
+        max,
+        entries.summary().as_deref(),
+    ))
+    .render(sep_area, buf);
 
     let dim = Style::new().fg(tool_dim_color());
     // While a backtrack preview highlights a message, the close-hint row
     // shows the preview's keys instead (codex's highlighted-pager footer —
-    // docs/backtrack.md); the scroll keys above keep working either way.
+    // docs/backtrack.md); the scroll keys above keep working either way,
+    // but ←/→ step the highlight there, so the row above stops promising
+    // the entry step.
     // Outside a preview the row tells the truth about Esc: when it would
     // *begin* the preview (idle with a previous user message — the shared
     // `App::overlay_esc_backtracks`, the very predicate the key arm guards
     // on) the hint says `esc to edit prev` and drops Esc from the quit keys;
     // only when Esc genuinely closes the overlay does the classic
     // `q/esc/ctrl+o to quit` stand.
-    let closing = if app.backtrack.selected.is_some() {
+    let previewing = app.backtrack.selected.is_some();
+    let keys = if previewing {
+        TOOL_VIEW_HINT_KEYS_PREVIEW
+    } else {
+        TOOL_VIEW_HINT_KEYS
+    };
+    let closing = if previewing {
         TOOL_VIEW_HINT_BACKTRACK
     } else if app.overlay_esc_backtracks() {
         TOOL_VIEW_HINT_QUIT_EDIT
@@ -830,7 +1325,7 @@ fn render_tool_view_window(
         TOOL_VIEW_HINT_QUIT
     };
     Paragraph::new(vec![
-        Line::from(Span::styled(TOOL_VIEW_HINT_KEYS.to_string(), dim)),
+        Line::from(Span::styled(keys.to_string(), dim)),
         Line::from(Span::styled(closing.to_string(), dim)),
     ])
     .render(hints_area, buf);

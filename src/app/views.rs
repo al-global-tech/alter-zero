@@ -15,6 +15,43 @@ use super::*;
 /// How many lines PageUp/PageDown move the tool-output view.
 pub(super) const TOOL_VIEW_PAGE: usize = 10;
 
+/// Land a ←/→ step on a full-screen page: move `scroll` to the neighbouring
+/// entry's first row and release the tail-follow pin. The one rule both
+/// pagers step by — the Ctrl+D view's pages
+/// ([`App::resolve_debug_jump`]) and the Ctrl+O transcript
+/// ([`App::resolve_tool_jump`]).
+///
+/// `rows` are the rows the page's entries open on, ascending, and `max` its
+/// scroll ceiling. The window's top row is the scroll offset — `max` while
+/// the page tail-follows, since a page that grew since its last draw is
+/// still read from its bottom. ← lands on the last entry starting above
+/// that row (the start of the entry being read, or the one before it when
+/// the window already starts there), the top with none; → on the first
+/// starting below it, past the end with none — where the page's settle pins
+/// it and re-engages tail-follow, as it does for a header the last page
+/// shares. A step anywhere else unpins the tail.
+fn step_to_entry(
+    jump: EntryJump,
+    rows: &[usize],
+    max: usize,
+    scroll: &mut usize,
+    follow: &mut bool,
+) {
+    let top = if *follow { max } else { (*scroll).min(max) };
+    *scroll = match jump {
+        EntryJump::Previous => rows
+            .iter()
+            .rev()
+            .find(|&&row| row < top)
+            .map_or(0, |&row| row),
+        EntryJump::Next => rows
+            .iter()
+            .find(|&&row| row > top)
+            .map_or(usize::MAX, |&row| row),
+    };
+    *follow = false;
+}
+
 impl App {
     /// Keys while the full-screen tool-output view is showing: it is a read-only
     /// scroller (codex's transcript pager), so typing is ignored; Esc and `q`
@@ -56,6 +93,21 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.toggle_tool_view(); // close the overlay, back to chat
                 Action::ToggleToolView
+            }
+            // ←/→ step between the transcript's entries — the previous or
+            // next message, tool call, thought — opening it at the top of
+            // the body (`docs/transcript-pager.md`). The Ctrl+D view's keys
+            // and its split: the key knows only the direction; the draw,
+            // which has the built page, resolves where that is
+            // (`resolve_tool_jump`). A backtrack preview's arms above take
+            // the same keys first, where they step the highlight instead.
+            KeyCode::Left => {
+                self.tool_jump = Some(EntryJump::Previous);
+                Action::None
+            }
+            KeyCode::Right => {
+                self.tool_jump = Some(EntryJump::Next);
+                Action::None
             }
             KeyCode::Up => {
                 self.tool_follow = false; // reading back — stop tailing the bottom
@@ -157,6 +209,8 @@ impl App {
         };
         self.tool_scroll = 0;
         self.tool_follow = self.view == View::ToolOutput;
+        // A step pressed before a close never lands on the next open.
+        self.tool_jump = None;
     }
 
     /// Keys while the Ctrl+D context-debug view is showing: the transcript
@@ -324,32 +378,36 @@ impl App {
     /// (`docs/context.md`). A context window is a few dozen messages over
     /// thousands of rows; this opens the previous or next one at the top.
     ///
-    /// The window's top row is the scroll offset — `max` while the page
-    /// tail-follows, since a page that grew since its last draw is still
-    /// read from its bottom. ← lands on the last entry starting above that
-    /// row (the start of the entry being read, or the one before it when
-    /// the window already starts there), the top with none; → on the first
-    /// starting below it, past the end with none — where the settle pins it
-    /// and re-engages tail-follow, as it does for a header the last page
-    /// shares. A step anywhere else unpins the tail.
+    /// Where the step lands is `step_to_entry`'s rule, shared with the
+    /// transcript pager's [`resolve_tool_jump`](Self::resolve_tool_jump).
     pub fn resolve_debug_jump(&mut self, rows: &[usize], max: usize) {
         let Some(jump) = self.debug_jump.take() else {
             return;
         };
         let (scroll, follow) = self.debug_page_scroll();
-        let top = if *follow { max } else { (*scroll).min(max) };
-        *scroll = match jump {
-            EntryJump::Previous => rows
-                .iter()
-                .rev()
-                .find(|&&row| row < top)
-                .map_or(0, |&row| row),
-            EntryJump::Next => rows
-                .iter()
-                .find(|&&row| row > top)
-                .map_or(usize::MAX, |&row| row),
+        step_to_entry(jump, rows, max, scroll, follow);
+    }
+
+    /// Resolve a pending ←/→ step ([`tool_jump`](Self::tool_jump)) on the
+    /// Ctrl+O transcript pager, against the rows its entries open on
+    /// (`rows`, ascending) and the page's scroll ceiling (`max`) —
+    /// [`resolve_debug_jump`](Self::resolve_debug_jump) for the pager, by
+    /// the same rule and made at the same point: by the draw, with the page
+    /// as built, before [`settle_tool_scroll`](Self::settle_tool_scroll).
+    /// A transcript is a few dozen cells over thousands of rows of output;
+    /// this opens the previous or next one at the top
+    /// (`docs/transcript-pager.md`).
+    pub fn resolve_tool_jump(&mut self, rows: &[usize], max: usize) {
+        let Some(jump) = self.tool_jump.take() else {
+            return;
         };
-        *follow = false;
+        step_to_entry(
+            jump,
+            rows,
+            max,
+            &mut self.tool_scroll,
+            &mut self.tool_follow,
+        );
     }
 
     /// Settle the **classifier page's** scroll for a draw, exactly like

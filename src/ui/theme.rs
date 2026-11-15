@@ -819,8 +819,18 @@ pub(super) const TOOL_VIEW_TITLE_ROWS: u16 = 1;
 /// percentage, two key-hint rows, and the final blank row (codex's pager).
 pub(super) const TOOL_VIEW_FOOTER_ROWS: u16 = 4;
 
-/// First key-hint row under the separator (codex's pager hints, all dim).
+/// First key-hint row under the separator (codex's pager hints, all dim),
+/// with the entry step added: a transcript is a few dozen cells over
+/// thousands of rows of output, and ←/→ open the previous or next one at
+/// the top (`docs/transcript-pager.md`) — the Ctrl+D view's keys
+/// ([`CONTEXT_VIEW_HINT_KEYS`]), meaning the same thing.
 pub(super) const TOOL_VIEW_HINT_KEYS: &str =
+    " ↑/↓ to scroll   ←/→ prev/next entry   pgup/pgdn to page   home/end to jump";
+
+/// [`TOOL_VIEW_HINT_KEYS`] while a backtrack preview highlights a message:
+/// the arrows step the highlight there ([`TOOL_VIEW_HINT_BACKTRACK`], the
+/// row under this one, says so), so this row stops promising the entry step.
+pub(super) const TOOL_VIEW_HINT_KEYS_PREVIEW: &str =
     " ↑/↓ to scroll   pgup/pgdn to page   home/end to jump";
 
 /// Second key-hint row: every key that closes the overlay.
@@ -857,14 +867,15 @@ pub(super) const TOOL_VIEW_EMPTY: &str = "Nothing here yet.";
 /// The view's spaced-caps title, overlaid on the slash tiling.
 pub(super) const CONTEXT_VIEW_TITLE: &str = "C O N T E X T";
 
-/// Inside an agent session view the title goes on to name whose window it
-/// is — `C O N T E X T · explore agent · Fetch the weather` — the type
-/// before [`CONTEXT_VIEW_AGENT_SUFFIX`], then the task, the roster's own
-/// naming. Nothing else on the page tells the lead's window from an agent's.
-pub(super) const CONTEXT_VIEW_AGENT_SEPARATOR: &str = " · ";
+/// Inside an agent session view a pager's title goes on to name whose page
+/// it is — `C O N T E X T · explore agent · Fetch the weather`,
+/// `T R A N S C R I P T · explore agent · Fetch the weather` — the type
+/// before [`PAGER_AGENT_SUFFIX`], then the task, the roster's own naming.
+/// Nothing else on either page tells the lead's from an agent's.
+pub(super) const PAGER_AGENT_SEPARATOR: &str = " · ";
 
-/// See [`CONTEXT_VIEW_AGENT_SEPARATOR`].
-pub(super) const CONTEXT_VIEW_AGENT_SUFFIX: &str = " agent";
+/// See [`PAGER_AGENT_SEPARATOR`].
+pub(super) const PAGER_AGENT_SUFFIX: &str = " agent";
 
 /// First key-hint row — the pager's ([`TOOL_VIEW_HINT_KEYS`]) with the
 /// message step added, since a window of a few dozen entries is thousands
@@ -914,9 +925,18 @@ pub(super) const CONTEXT_BODY_MIN_COLS: usize = 2;
 
 /// The fewest body rows that may give their top one up to a **pinned
 /// header** — the entry the window opens inside, named on its top row while
-/// its own header is scrolled off (`docs/context.md`). Fewer, and the pin
-/// would cost the very text it names.
-pub(super) const CONTEXT_PIN_MIN_ROWS: usize = 3;
+/// its own header is scrolled off: a message's role chip in the Ctrl+D view
+/// (`docs/context.md`), a cell's `● Bash(…)` in the Ctrl+O transcript
+/// (`docs/transcript-pager.md`). Fewer, and the pin would cost the very
+/// text it names.
+pub(super) const PAGER_PIN_MIN_ROWS: usize = 3;
+
+/// What a pager's bottom rule counts, in the singular — `5 messages`,
+/// `1 tool call` — shared by the Ctrl+D view's summary and the transcript's,
+/// and by the Ctrl+D headers that count an entry's calls.
+pub(super) const PAGER_NOUN_MESSAGE: &str = "message";
+/// See [`PAGER_NOUN_MESSAGE`].
+pub(super) const PAGER_NOUN_TOOL_CALL: &str = "tool call";
 
 // --- The Ctrl+D view's classifier page (`docs/permissions.md`) — Tab's
 // other half: the same pager chrome over the bounded task context auto

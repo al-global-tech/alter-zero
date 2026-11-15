@@ -125,6 +125,21 @@ preserves that performance guarantee. Rendering one history item still uses
 temporary expanded rows, so one enormous item can affect allocator high-water
 memory; the change primarily removes the accumulation across items.
 
+### The entry map rides the same split
+
+The pager pins the header of the cell its window opens inside, steps between
+cells with ←/→ and counts the page on its bottom rule
+(`docs/transcript-pager.md`), all from one map of where the page's entries
+are. That map is built **by the walk that renders the rows** —
+`transcript_item_block` returns an item's rows together with the entries
+inside them — so it inherits everything above: a committed item is mapped
+exactly once, as it is rendered, and a refresh rewinds the map to the frozen
+prefix's mark (`EntryMark`) before mapping the new live tail. The entries'
+one-row headers are stored in a `CachedLines` of their own, so the map of a
+long session costs about its headers' text. Looking a pin up is a binary
+search over the entry rows plus one compact row expanded — per frame, never
+per item.
+
 ### 3. The cache is pre-warmed at the boundary (`TranscriptCache::warm`)
 
 Rendering an item costs the same wherever it happens — so it happens where the
@@ -162,6 +177,9 @@ either.
   `builds` are the test-only counters proving reuse).
 - The pre-existing transcript tests (interleaving, live tail, queued backlog,
   placeholder, stamps, selection) all run through the same single code path.
+- `ui::tests::transcript::the_cached_entry_map_and_pins_match_a_fresh_build_through_a_session`
+  and `…appending_to_the_transcript_never_remaps_the_frozen_entries` — the
+  entry map's half of the same guarantees.
 - `scripts/smoke.sh` Phase 48 — resume a code-heavy session in tmux, Ctrl+O,
   assert the expanded transcript appears promptly and the inline view returns
   intact (the boundary halves: the queued switch and the loop-bottom warm).

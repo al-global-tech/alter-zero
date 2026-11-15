@@ -5,7 +5,9 @@
 use super::assistant::expand_code_tabs;
 use super::file_cell::{diff_line_color, file_cell_lines, gutter_row, is_diff_tool};
 use super::theme::*;
-use super::wrap::{WrapMode, cols, truncate_cols, wrap_output, wrap_output_hanging, wrap_verbatim};
+use super::wrap::{
+    WrapMode, clamp_spans, cols, truncate_cols, wrap_output, wrap_output_hanging, wrap_verbatim,
+};
 use super::*;
 
 /// The bullet colour for a tool's lifecycle: dim waiting, grey running, green
@@ -107,57 +109,12 @@ pub(super) fn tool_header_lines(
             running_blink(tool.status, pulse),
         )
     };
-    // An MCP header wears its server capitalized (`Deepwiki - ask_question
-    // (MCP)`) while the record keeps the configured spelling — the context
-    // replay inverts `tool.name`, so the capitalization lives only at this
-    // render seam (`docs/mcp.md`). The same string feeds the width math
-    // below: `to_uppercase` can widen a non-ASCII first char, and the
-    // painted row and the reserved indent must agree.
-    let display = if crate::mcp::is_mcp_display_name(&tool.name) {
-        crate::mcp::capitalize_display(&tool.name)
-    } else {
-        tool.name.clone()
-    };
+    let (display, args) = header_parts(tool, paths);
     let name = || Span::styled(display.clone(), name_style);
-    // An MCP call stores its **raw arguments JSON** (what makes the record
-    // replayable — `docs/mcp.md`); the header derives the pretty
-    // `key: "value"` form at render time instead.
-    let args = if crate::mcp::is_mcp_display_name(&tool.name) {
-        crate::mcp::pretty_args(&tool.args)
-    } else if is_command_tool(tool) {
-        // The commit idiom's scaffolding says nothing about the command —
-        // the header shows the message it carries (render-time only; the
-        // record, the prompt and the replay keep the command verbatim).
-        collapse_heredoc(&tool.args).unwrap_or_else(|| tool.args.clone())
-    } else {
-        // A file tool's summary **is** its path, and the header shows it the
-        // way the session reads paths — relative under the cwd, `~`-relative
-        // under home, absolute elsewhere (`docs/tools.md` *Path display*).
-        // The record keeps the model's absolute argument: this, like the MCP
-        // capitalization above, lives only at the render seam.
-        shown_args(&tool.name, &tool.args, paths)
-    };
     if args.is_empty() {
         return vec![Line::from(vec![bullet(), name()])];
     }
-    let args_style = Style::new()
-        .fg(tool_args_color())
-        .add_modifier(Modifier::BOLD);
-    // A file tool's path is also a **link to the file** (`docs/links.md`
-    // *The file tool header*): the shown text carries the file's absolute
-    // `file://` target in the link carrier, so clicking any fragment of it —
-    // however the rows below wrap or cut it — opens the whole file. Only the
-    // path: the `(`/`)` framing it and the corner rows beneath stay plain,
-    // and a path the policy cannot place (a relative argument under the
-    // verbatim policy) paints exactly as before.
-    let file_link = if crate::llm::tools::is_file_tool(&tool.name) {
-        paths.file_url(&tool.args)
-    } else {
-        None
-    };
-    let path_style = file_link
-        .as_deref()
-        .map_or(args_style, |url| crate::links::linked(args_style, url));
+    let (args_style, path_style) = header_arg_styles(tool, paths);
     // Continuation rows indent to align under the opening `(`, which sits right
     // after `● {name}` — parens and args alike bold white (a uniform, noticeable
     // header body) — so the wrapped rows land exactly beneath it.
@@ -230,28 +187,160 @@ pub(super) fn tool_header_lines(
             if row.is_empty() {
                 return Line::from(spans);
             }
-            if file_link.is_none() {
-                spans.push(Span::styled(row, args_style));
-                return Line::from(spans);
-            }
-            // A linked path: its fragments carry the target, while the
-            // closing `)` — the last row's final character, appended above —
-            // is framing and rides its own plain span.
             let close = i == last_row && row.ends_with(TOOL_HEADER_CLOSE);
-            let body = if close {
-                row[..row.len() - TOOL_HEADER_CLOSE.len()].to_string()
-            } else {
-                row
-            };
-            if !body.is_empty() {
-                spans.push(Span::styled(body, path_style));
-            }
-            if close {
-                spans.push(Span::styled(TOOL_HEADER_CLOSE.to_string(), args_style));
-            }
+            spans.extend(header_arg_spans(row, close, args_style, path_style));
             Line::from(spans)
         })
         .collect()
+}
+
+/// What a backend call's header names: its **display name** and its
+/// **arguments as the header shows them** — the one derivation
+/// [`tool_header_lines`] and the pager's one-row [`tool_header_pin`] share,
+/// so the two can never name a call differently. Render-time only: the
+/// record keeps the name and the arguments as they were made.
+fn header_parts(tool: &ToolCall, paths: &PathDisplay) -> (String, String) {
+    // An MCP header wears its server capitalized (`Deepwiki - ask_question
+    // (MCP)`) while the record keeps the configured spelling — the context
+    // replay inverts `tool.name`, so the capitalization lives only at this
+    // render seam (`docs/mcp.md`). The same string feeds the callers' width
+    // math: `to_uppercase` can widen a non-ASCII first char, and the painted
+    // row and the reserved indent must agree.
+    let mcp = crate::mcp::is_mcp_display_name(&tool.name);
+    let display = if mcp {
+        crate::mcp::capitalize_display(&tool.name)
+    } else {
+        tool.name.clone()
+    };
+    // An MCP call stores its **raw arguments JSON** (what makes the record
+    // replayable — `docs/mcp.md`); the header derives the pretty
+    // `key: "value"` form at render time instead.
+    let args = if mcp {
+        crate::mcp::pretty_args(&tool.args)
+    } else if is_command_tool(tool) {
+        // The commit idiom's scaffolding says nothing about the command —
+        // the header shows the message it carries (render-time only; the
+        // record, the prompt and the replay keep the command verbatim).
+        collapse_heredoc(&tool.args).unwrap_or_else(|| tool.args.clone())
+    } else {
+        // A file tool's summary **is** its path, and the header shows it the
+        // way the session reads paths — relative under the cwd, `~`-relative
+        // under home, absolute elsewhere (`docs/tools.md` *Path display*).
+        // The record keeps the model's absolute argument: this, like the MCP
+        // capitalization above, lives only at the render seam.
+        shown_args(&tool.name, &tool.args, paths)
+    };
+    (display, args)
+}
+
+/// The inks a header's arguments wear: the bold [`tool_args_color`] every
+/// header body is painted in, and — for a file tool whose path the policy
+/// can place — that same style carrying the **link to the file**
+/// (`docs/links.md` *The file tool header*): the shown text holds the
+/// file's absolute `file://` target in the link carrier, so clicking any
+/// fragment of it — however the rows wrap or cut it — opens the whole file.
+/// `None` for every other call, and for a path the policy cannot place (a
+/// relative argument under the verbatim policy), which paints plain.
+fn header_arg_styles(tool: &ToolCall, paths: &PathDisplay) -> (Style, Option<Style>) {
+    let args_style = Style::new()
+        .fg(tool_args_color())
+        .add_modifier(Modifier::BOLD);
+    let linked = crate::llm::tools::is_file_tool(&tool.name)
+        .then(|| paths.file_url(&tool.args))
+        .flatten()
+        .map(|url| crate::links::linked(args_style, &url));
+    (args_style, linked)
+}
+
+/// One row of a header's arguments as spans. Plain arguments are one span.
+/// A **linked path** is only the path: its fragments carry the target,
+/// while the closing `)` — `close`: this row ends on it — is framing and
+/// rides its own plain span, like the `(` that opened the header.
+fn header_arg_spans(
+    row: String,
+    close: bool,
+    args_style: Style,
+    path_style: Option<Style>,
+) -> Vec<Span<'static>> {
+    let Some(path_style) = path_style else {
+        return vec![Span::styled(row, args_style)];
+    };
+    let body = if close {
+        row[..row.len() - TOOL_HEADER_CLOSE.len()].to_string()
+    } else {
+        row
+    };
+    let mut spans = Vec::with_capacity(2);
+    if !body.is_empty() {
+        spans.push(Span::styled(body, path_style));
+    }
+    if close {
+        spans.push(Span::styled(TOOL_HEADER_CLOSE.to_string(), args_style));
+    }
+    spans
+}
+
+/// A backend tool cell's header **in one row** — what the Ctrl+O pager pins
+/// over its window's top row while the window opens inside the cell
+/// (`docs/transcript-pager.md`), so the command stays in sight while its
+/// output scrolls under it.
+///
+/// [`tool_header_lines`]' own row whenever the header fits one — the same
+/// bullet (at rest, in the call's status colour), the same name, the same
+/// arguments: a file tool's path by the session's rule and linked to the
+/// file, an MCP call's pretty arguments, a commit's message for its heredoc
+/// — span for span, so the pinned row *is* the cell's header rather than a
+/// lookalike. A header the transcript wraps over several rows keeps its
+/// first line, cut at the width and closed by [`TOOL_HEADER_ELLIPSIS`] and
+/// the `)` — the collapsed header's form; the whole command is on the rows
+/// above, one ← away. A resolved `AskUserQuestion` cell's header is its
+/// outcome headline, so that is its pin. Never wider than `width`.
+pub(super) fn tool_header_pin(tool: &ToolCall, width: u16, paths: &PathDisplay) -> Line<'static> {
+    let width = usize::from(width);
+    if is_resolved_ask(tool)
+        && let Some(headline) = tool_output_lines(tool).first()
+    {
+        return clamp_spans(ask_headline(tool, headline, width, None).spans, width);
+    }
+    let (display, args) = header_parts(tool, paths);
+    let mut spans = vec![
+        bullet_span(tool_status_color(tool.status), None),
+        Span::styled(
+            display.clone(),
+            Style::new()
+                .fg(tool_name_color())
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if args.is_empty() {
+        return clamp_spans(spans, width);
+    }
+    let (args_style, path_style) = header_arg_styles(tool, paths);
+    // What is left of the row for the arguments between the `(` and the `)`.
+    let room = width.saturating_sub(
+        cols(TOOL_BULLET) + cols(&display) + cols(TOOL_HEADER_OPEN) + cols(TOOL_HEADER_CLOSE),
+    );
+    // A blank line around the command is not a line of it: a script that
+    // opens on one would otherwise pin as a bare `…`.
+    let args = expand_code_tabs(args.trim());
+    let first = args.split('\n').next().unwrap_or_default();
+    // Whole when it is one line that fits; else the first line's head, the
+    // mark sitting on its last kept word (`word …)` would read as a cut
+    // after a *missing* word).
+    let shown = if first.len() == args.len() && cols(first) <= room {
+        first.to_string()
+    } else {
+        let kept = truncate_cols(first, room.saturating_sub(cols(TOOL_HEADER_ELLIPSIS)));
+        format!("{}{TOOL_HEADER_ELLIPSIS}", kept.trim_end())
+    };
+    spans.push(Span::styled(TOOL_HEADER_OPEN.to_string(), args_style));
+    spans.extend(header_arg_spans(
+        format!("{shown}{TOOL_HEADER_CLOSE}"),
+        true,
+        args_style,
+        path_style,
+    ));
+    clamp_spans(spans, width)
 }
 
 /// The collapsed header's cut of a call's `args` — Claude Code's
@@ -853,26 +942,12 @@ fn ask_cell_lines(
     pulse: Option<Duration>,
     cap: bool,
 ) -> Option<Vec<Line<'static>>> {
-    if tool.name != crate::llm::tools::ASK_TOOL_DISPLAY
-        || matches!(tool.status, ToolStatus::Waiting | ToolStatus::Running)
-    {
+    if !is_resolved_ask(tool) {
         return None;
     }
     let out_lines = tool_output_lines(tool);
     let (headline, rest) = out_lines.split_first()?;
-    let head_room = (width as usize).saturating_sub(cols(TOOL_BULLET)).max(1);
-    let mut lines = vec![Line::from(vec![
-        bullet_span(
-            tool_status_color(tool.status),
-            running_blink(tool.status, pulse),
-        ),
-        Span::styled(
-            truncate_cols(headline, head_room).to_string(),
-            Style::new()
-                .fg(tool_name_color())
-                .add_modifier(Modifier::BOLD),
-        ),
-    ])];
+    let mut lines = vec![ask_headline(tool, headline, width as usize, pulse)];
     let peek_width = (width as usize)
         .saturating_sub(cols(TOOL_RESULT_PREFIX))
         .max(1);
@@ -898,6 +973,37 @@ fn ask_cell_lines(
         }
     }
     Some(lines)
+}
+
+/// Whether `tool` is a **resolved** `AskUserQuestion` call — the cell whose
+/// header is its outcome headline rather than `● name(args)` (`docs/ask.md`).
+fn is_resolved_ask(tool: &ToolCall) -> bool {
+    tool.name == crate::llm::tools::ASK_TOOL_DISPLAY
+        && !matches!(tool.status, ToolStatus::Waiting | ToolStatus::Running)
+}
+
+/// A resolved ask cell's header row: the bullet — green or red by outcome —
+/// over `headline`, the output's first line, cut to the row. Shared by the
+/// cell ([`ask_cell_lines`]) and the pager's pin ([`tool_header_pin`]).
+fn ask_headline(
+    tool: &ToolCall,
+    headline: &str,
+    width: usize,
+    pulse: Option<Duration>,
+) -> Line<'static> {
+    let head_room = width.saturating_sub(cols(TOOL_BULLET)).max(1);
+    Line::from(vec![
+        bullet_span(
+            tool_status_color(tool.status),
+            running_blink(tool.status, pulse),
+        ),
+        Span::styled(
+            truncate_cols(headline, head_room).to_string(),
+            Style::new()
+                .fg(tool_name_color())
+                .add_modifier(Modifier::BOLD),
+        ),
+    ])
 }
 
 /// The **collapsed** MCP cell (`docs/mcp.md`) — inline it is deliberately

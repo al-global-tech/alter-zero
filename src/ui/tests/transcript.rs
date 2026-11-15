@@ -346,12 +346,12 @@ fn compact_transcript_paints_every_viewport_without_expanding_history() {
         with_theme(theme, || {
             for width in [1, 17, 80, 120] {
                 cache.warm(&app, width);
-                let lines = transcript_lines(&app, width);
+                let page = transcript_page(&app, width);
                 for height in [1, 3, 4, 12, 40] {
-                    for scroll in [0, 5, lines.len() / 2, usize::MAX] {
+                    for scroll in [0, 5, page.lines.len() / 2, usize::MAX] {
                         app.tool_scroll = scroll;
                         let mut expected = buffer(width, height);
-                        render_tool_view(expected.area, &mut expected, &app, &lines);
+                        render_tool_view(expected.area, &mut expected, &app, &page);
                         let mut actual = buffer(width, height);
                         cache.render(actual.area, &mut actual, &app);
                         assert_eq!(actual, expected, "{width}x{height}, scroll {scroll}");
@@ -385,7 +385,7 @@ fn compact_transcript_backtrack_and_owned_access_keep_the_same_rows() {
             expected.area,
             &mut expected,
             &app,
-            &transcript_lines(&app, 80),
+            &transcript_page(&app, 80),
         );
         let mut actual = buffer(80, 24);
         cache.render(actual.area, &mut actual, &app);
@@ -403,8 +403,8 @@ fn compact_transcript_backtrack_and_owned_access_keep_the_same_rows() {
 fn render_tool_view_shows_the_title_messages_and_full_output() {
     let app = transcript_fixture();
     let mut buf = buffer(40, 24);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     let all: String = (0..24)
         .map(|y| row(&buf, y, 40))
         .collect::<Vec<_>>()
@@ -433,33 +433,33 @@ fn render_tool_view_paints_the_codex_pager_chrome() {
     // percentage right-aligned one dash in from the edge, two dim key-hint
     // rows, and a final blank row.
     let app = transcript_fixture();
-    let mut buf = buffer(40, 24);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
-    let header = row(&buf, 0, 40);
+    let mut buf = buffer(80, 24);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
+    let header = row(&buf, 0, 80);
     assert!(
         header.starts_with("/ T R A N S C R I P T / / "),
         "the title overlays the slash tiling: {header:?}"
     );
     // body rows 1..=19, then the separator at 24 - 4.
-    let sep = row(&buf, 20, 40);
+    let sep = row(&buf, 20, 80);
     assert!(sep.starts_with('─'), "{sep:?}");
     assert!(
         sep.contains(" 100% "),
         "everything fits → pinned at 100%: {sep:?}"
     );
     assert!(sep.ends_with('─'), "one dash right of the percent: {sep:?}");
-    let hints = row(&buf, 21, 40);
+    let hints = row(&buf, 21, 80);
     assert!(
         hints.contains("to scroll") && hints.contains("pgup/pgdn"),
         "{hints:?}"
     );
     assert!(
-        row(&buf, 22, 40).contains("q/esc/ctrl+o to quit"),
+        row(&buf, 22, 80).contains("q/esc/ctrl+o to quit"),
         "{:?}",
-        row(&buf, 22, 40)
+        row(&buf, 22, 80)
     );
-    assert_eq!(row(&buf, 23, 40).trim(), "", "a blank final row");
+    assert_eq!(row(&buf, 23, 80).trim(), "", "a blank final row");
 }
 
 #[test]
@@ -468,8 +468,8 @@ fn render_tool_view_fills_rows_below_the_content_with_tildes() {
     let mut app = App::new();
     app.record_user_message("hi");
     let mut buf = buffer(40, 24);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     // Content is the banner chrome + two lines (message + spacer) in a
     // 19-row body: the rows after it are filler.
     let chrome = header_lines(&app, 40).len() + 1;
@@ -495,14 +495,14 @@ fn render_tool_view_separator_tracks_the_scroll_position() {
         .join("\n");
     app.end_tool(&output, true);
     let mut buf = buffer(40, 12);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     assert!(row(&buf, 8, 40).contains(" 0% "), "{:?}", row(&buf, 8, 40));
 
     app.tool_scroll = usize::MAX; // pinned to the bottom (clamped)
     let mut buf = buffer(40, 12);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     assert!(
         row(&buf, 8, 40).contains(" 100% "),
         "{:?}",
@@ -522,8 +522,8 @@ fn render_tool_view_scrolls_past_the_top() {
     app.view = crate::app::View::ToolOutput;
     app.tool_scroll = 9;
     let mut buf = buffer(40, 8);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     let all: String = (0..8)
         .map(|y| row(&buf, y, 40))
         .collect::<Vec<_>>()
@@ -762,8 +762,8 @@ fn backtrack_scroll_targets_the_highlight() {
 fn tool_view_hints_swap_while_previewing() {
     let mut app = backtrack_app();
     let mut buf = buffer(80, 16);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     let idle: String = (0..16).map(|y| row(&buf, y, 80)).collect();
     // backtrack_app is idle with targets, so Esc would begin the preview —
     // the closing hint says so instead of promising a quit
@@ -775,8 +775,8 @@ fn tool_view_hints_swap_while_previewing() {
 
     app.backtrack.selected = Some(1);
     let mut buf = buffer(80, 16);
-    let tv_lines = transcript_lines(&app, buf.area.width);
-    render_tool_view(buf.area, &mut buf, &app, &tv_lines);
+    let page = transcript_page(&app, buf.area.width);
+    render_tool_view(buf.area, &mut buf, &app, &page);
     let preview: String = (0..16)
         .map(|y| row(&buf, y, 80))
         .collect::<Vec<_>>()
@@ -910,8 +910,8 @@ fn the_quit_hint_tells_the_truth_about_esc() {
     // handler uses (`App::overlay_esc_backtracks`).
     let hint_row = |app: &App| {
         let mut buf = buffer(60, 12);
-        let lines = transcript_lines(app, 60);
-        render_tool_view(buf.area, &mut buf, app, &lines);
+        let page = transcript_page(app, 60);
+        render_tool_view(buf.area, &mut buf, app, &page);
         row(&buf, 10, 60) // sep at 8, keys at 9, the closing hint at 10
     };
     // Idle with a previous user message: Esc edits, and the hint says so.
@@ -1146,4 +1146,578 @@ fn ctrl_o_shows_a_queued_writes_whole_file() {
         texts.iter().any(|row| row.ends_with("14 row 14")),
         "every line, past the inline peek: {texts:#?}"
     );
+}
+
+// ===== finding your way: the entry map, the pinned header, the summary
+// (docs/transcript-pager.md) =====
+
+/// `count` lines of output, `1` to `count`.
+fn numbered_output(count: usize) -> String {
+    (1..=count)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `❯ count → ● Bash(seq 1 40)` over forty rows of output `→ ● done` — a
+/// cell taller than any window the tests open, so a scroll can sit inside it.
+fn long_output_app() -> App {
+    let mut app = App::new();
+    app.record_user_message("count");
+    app.begin_stream();
+    app.start_tool("Bash", "seq 1 40", None);
+    app.end_tool(&numbered_output(40), true);
+    app.push_chunk("done");
+    app.finish_stream();
+    app
+}
+
+/// The row of `page` reading exactly `text` (trailing blanks trimmed).
+#[track_caller]
+fn row_of(page: &TranscriptPage, text: &str) -> usize {
+    page.lines
+        .iter()
+        .position(|line| plain(line).trim_end() == text)
+        .unwrap_or_else(|| {
+            panic!(
+                "no row reads {text:?}: {:#?}",
+                page.lines.iter().map(plain).collect::<Vec<_>>()
+            )
+        })
+}
+
+/// The pager's body rows with the window opened at `scroll` on a
+/// `width`×`height` screen, trailing blanks trimmed.
+fn body_at(
+    app: &mut App,
+    page: &TranscriptPage,
+    scroll: usize,
+    width: u16,
+    height: u16,
+) -> Vec<String> {
+    app.tool_scroll = scroll;
+    let mut buf = buffer(width, height);
+    render_tool_view(buf.area, &mut buf, app, page);
+    (TOOL_VIEW_TITLE_ROWS..height - TOOL_VIEW_FOOTER_ROWS)
+        .map(|y| row(&buf, y, width).trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn the_page_marks_the_row_every_entry_opens_on() {
+    // What ←/→ step between and what the pinned header is read from: a
+    // message, a tool call over its output, each opening an entry.
+    let app = transcript_fixture();
+    let page = transcript_page(&app, 80);
+    let chrome = header_lines(&app, 80).len() + 1;
+    assert_eq!(
+        page.entry_rows(),
+        [chrome, chrome + 2, chrome + 4, chrome + 9]
+    );
+    let opens: Vec<String> = page
+        .entry_rows()
+        .iter()
+        .map(|&row| plain(&page.lines[row]).trim_end().to_string())
+        .collect();
+    assert_eq!(
+        opens,
+        ["❯ hello", "● let me check", "● Read(f)", "● all done"]
+    );
+}
+
+#[test]
+fn the_banner_a_turn_summary_and_the_placeholder_open_no_entry() {
+    // Chrome and turn meta are not cells: nothing to step onto, nothing to
+    // pin.
+    assert!(transcript_page(&App::new(), 80).entry_rows().is_empty());
+    let app = backtrack_app(); // two exchanges, each closed by its summary
+    let page = transcript_page(&app, 80);
+    let opens: Vec<String> = page
+        .entry_rows()
+        .iter()
+        .map(|&row| plain(&page.lines[row]).trim_end().to_string())
+        .collect();
+    assert_eq!(opens, ["❯ first", "● a", "❯ second", "● b"]);
+}
+
+#[test]
+fn scrolled_inside_a_tool_cell_the_pager_pins_its_header_on_top() {
+    // The reason the map exists: deep in a command's output the top row
+    // still says which command printed it, so nobody scrolls up to find out.
+    let mut app = long_output_app();
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "● Bash(seq 1 40)");
+    let body = body_at(&mut app, &page, header + 10, 60, 14);
+    assert_eq!(body[0], "● Bash(seq 1 40)", "{body:#?}");
+    assert_eq!(
+        body[1..3],
+        ["     11", "     12"],
+        "the output carries on under it"
+    );
+}
+
+#[test]
+fn a_header_that_fits_one_row_pins_as_itself() {
+    // Not a lookalike: the cell's own header row, bullet colour and all.
+    let app = long_output_app();
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "● Bash(seq 1 40)");
+    let pin = page.pinned(header + 5, 9).expect("a pin inside the cell");
+    assert_eq!(pin, page.lines[header]);
+}
+
+#[test]
+fn the_pinned_header_gives_way_on_its_own_row_and_on_the_cells_last_row() {
+    let mut app = long_output_app();
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "● Bash(seq 1 40)");
+    // Three body rows, so the window can open on the transcript's last rows.
+    let top = |app: &mut App, scroll: usize| body_at(app, &page, scroll, 60, 8);
+    // On the header row nothing is pinned: it is already on top.
+    assert_eq!(top(&mut app, header)[..2], ["● Bash(seq 1 40)", "  ⎿  1"]);
+    // One row of the cell left under the pin is enough…
+    assert_eq!(
+        top(&mut app, header + 39)[..2],
+        ["● Bash(seq 1 40)", "     40"]
+    );
+    // …but on its last row the pin would cover the only row left of it,
+    assert_eq!(top(&mut app, header + 40)[0], "     40");
+    // and on the blank under it the next entry is one row down — a pin
+    // there would stack one header on another.
+    assert_eq!(top(&mut app, header + 41)[..2], ["", "● done"]);
+}
+
+#[test]
+fn a_body_too_short_to_spare_a_row_pins_nothing() {
+    let mut app = long_output_app();
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "● Bash(seq 1 40)");
+    // Two body rows: the pin would cost half of what is on screen.
+    assert_eq!(
+        body_at(&mut app, &page, header + 10, 60, 7),
+        ["     10", "     11"]
+    );
+}
+
+#[test]
+fn a_message_pins_nothing_over_its_own_text() {
+    // A reply has no header apart from its text: pinning its first row
+    // would repeat content at the cost of a row of it.
+    let mut app = App::new();
+    app.record_user_message("go");
+    app.begin_stream();
+    let reply = (1..=30)
+        .map(|i| format!("paragraph {i}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    app.push_chunk(&reply);
+    app.finish_stream();
+    let page = transcript_page(&app, 60);
+    let start = row_of(&page, "● paragraph 1");
+    assert!(page.entry_rows().contains(&start), "still a ←/→ stop");
+    assert_eq!(
+        body_at(&mut app, &page, start + 10, 60, 14)[0],
+        "  paragraph 6"
+    );
+}
+
+#[test]
+fn a_long_command_pins_in_one_row_closed_by_an_ellipsis() {
+    // The transcript shows the whole command, over as many rows as it
+    // takes; the pin is one row of it, and says it was cut.
+    let mut app = App::new();
+    app.begin_stream();
+    let command = format!(
+        "for f in {}; do\n  wc -l \"$f\"\ndone",
+        "src/a.rs ".repeat(20).trim_end()
+    );
+    app.start_tool("Bash", &command, None);
+    app.end_tool(&numbered_output(40), true);
+    app.finish_stream();
+    let page = transcript_page(&app, 50);
+    let header = page
+        .lines
+        .iter()
+        .position(|line| plain(line).starts_with("● Bash(for f in"))
+        .expect("the header");
+    let pin = plain(&page.pinned(header + 12, 9).expect("a pin"));
+    assert!(pin.starts_with("● Bash(for f in src/a.rs"), "{pin:?}");
+    assert!(pin.ends_with("…)"), "{pin:?}");
+    assert!(cols(&pin) <= 50, "{pin:?}");
+}
+
+#[test]
+fn a_shell_cell_pins_its_command_over_the_output() {
+    // A `!` command's cell is its dark `! command` header with the output
+    // flush under it — two history items, one entry.
+    let mut cell = tool("seq 1 40", "", ToolStatus::Ok, &numbered_output(40));
+    cell.shell = true;
+    let mut app = App::new();
+    app.history = vec![msg(Role::Shell, "seq 1 40"), HistoryItem::Tool(cell)];
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "! seq 1 40");
+    assert_eq!(page.entry_rows(), [header], "the pair is one entry");
+    let body = body_at(&mut app, &page, header + 10, 60, 14);
+    assert_eq!(body[..2], ["! seq 1 40", "     11"], "{body:#?}");
+    // The pinned row is the header's own dark line, not a bare copy of its
+    // text.
+    let pin = page.pinned(header + 10, 9).expect("a pin");
+    assert_eq!(pin, page.lines[header]);
+}
+
+#[test]
+fn a_running_shell_command_pins_its_header_over_the_live_output() {
+    // While the command runs its header is history and its output the live
+    // tail — still one entry, and the cache keeps it one as the tail is
+    // rebuilt and when the cell settles.
+    let mut app = App::new();
+    app.begin_shell("seq 1 40");
+    app.push_tool_output(&format!("{}\n", numbered_output(40)));
+    let mut cache = TranscriptCache::new();
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "! seq 1 40");
+    assert_eq!(page.entry_rows(), [header]);
+    assert_eq!(cache.entry_rows(&app, 60), [header]);
+    assert_eq!(
+        body_at(&mut app, &page, header + 10, 60, 14)[..2],
+        ["! seq 1 40", "     11"]
+    );
+    app.push_tool_output("41\n");
+    assert_eq!(cache.entry_rows(&app, 60), [header], "a rebuilt tail");
+    app.end_tool(&numbered_output(41), true);
+    app.finish_stream();
+    assert_eq!(cache.entry_rows(&app, 60), [header], "the settled cell");
+    let page = transcript_page(&app, 60);
+    assert_eq!(
+        body_at(&mut app, &page, header + 30, 60, 14)[..2],
+        ["! seq 1 40", "     31"]
+    );
+}
+
+/// A resolved subagent's record whose response runs to many rows.
+fn agent_record(id: &str, description: &str) -> crate::app::AgentGroupEntry {
+    crate::app::AgentGroupEntry {
+        id: id.to_string(),
+        description: description.to_string(),
+        agent_type: "general-purpose".to_string(),
+        prompt: "task?".to_string(),
+        status: crate::agents::AgentStatus::Done,
+        tool_uses: 1,
+        tokens: 1_200,
+        secs: 9,
+        result: "word ".repeat(120),
+        tool_headers: vec!["Bash(curl wttr.in)".to_string()],
+        output: String::new(),
+        call_id: None,
+        position: None,
+        arguments: None,
+    }
+}
+
+#[test]
+fn every_agent_of_a_group_is_an_entry_pinning_its_own_header() {
+    let mut app = App::new();
+    app.history = vec![HistoryItem::AgentGroup(crate::app::AgentGroup {
+        background: false,
+        agents: vec![
+            agent_record("a1", "Fetch Warsaw"),
+            agent_record("a2", "Fetch Oslo"),
+        ],
+        timestamp: String::new(),
+        batch: None,
+    })];
+    let page = transcript_page(&app, 40);
+    let first = row_of(&page, "● Agent(Fetch Warsaw) · a1");
+    let second = row_of(&page, "● Agent(Fetch Oslo) · a2");
+    assert_eq!(page.entry_rows(), [first, second]);
+    assert_eq!(
+        body_at(&mut app, &page, first + 6, 40, 14)[0],
+        "● Agent(Fetch Warsaw) · a1"
+    );
+    assert_eq!(
+        body_at(&mut app, &page, second + 6, 40, 14)[0],
+        "● Agent(Fetch Oslo) · a2"
+    );
+}
+
+#[test]
+fn a_thought_pins_its_settled_line() {
+    let mut app = App::new();
+    let text = (1..=30)
+        .map(|i| format!("step {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.history = vec![HistoryItem::Reasoning(crate::app::Reasoning {
+        text,
+        secs: 3,
+        tokens: 228,
+        timestamp: String::new(),
+    })];
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "Thought for 3s · 228 tokens");
+    assert_eq!(
+        body_at(&mut app, &page, header + 10, 60, 14)[..2],
+        ["Thought for 3s · 228 tokens", "     step 11"]
+    );
+}
+
+#[test]
+fn a_notice_is_a_stop_but_pins_nothing() {
+    // A completion notice is all headline — there is no body to read under
+    // a pinned copy of it.
+    let mut app = App::new();
+    app.history = vec![HistoryItem::Background(bg_notice(Some(0), false))];
+    let page = transcript_page(&app, 24);
+    assert_eq!(page.entry_rows().len(), 1);
+    let start = page.entry_rows()[0];
+    assert!(
+        page.lines.len() > start + 3,
+        "the headline wraps at this width"
+    );
+    for scroll in 0..page.lines.len() {
+        assert!(page.pinned(scroll, 9).is_none(), "scroll {scroll}");
+    }
+}
+
+#[test]
+fn the_live_tail_maps_its_cells_too() {
+    // A running call tails its output under the overlay; scrolled into it
+    // the top row still names the command — and the reply streaming above
+    // it is a stop like any other.
+    let mut app = App::new();
+    app.record_user_message("go");
+    app.begin_stream();
+    app.push_chunk("on it");
+    let page = transcript_page(&app, 60);
+    let reply = row_of(&page, "● on it");
+    assert_eq!(page.entry_rows().last(), Some(&reply));
+    app.flush_streaming_segment();
+    app.start_tool("Bash", "make", None);
+    app.push_tool_output(&format!("{}\n", numbered_output(40)));
+    let page = transcript_page(&app, 60);
+    let header = row_of(&page, "● Bash(make)");
+    assert_eq!(page.entry_rows().last(), Some(&header));
+    assert_eq!(
+        body_at(&mut app, &page, header + 10, 60, 14)[..2],
+        ["● Bash(make)", "     11"]
+    );
+}
+
+#[test]
+fn the_bottom_rule_counts_the_messages_and_tool_calls() {
+    // The Ctrl+D rule's lead, for the transcript: what the page holds, set
+    // into the left end with the percentage keeping its place.
+    let sep = |app: &App, width: u16| {
+        let mut buf = buffer(width, 24);
+        render_tool_view(buf.area, &mut buf, app, &transcript_page(app, width));
+        row(&buf, 20, width)
+    };
+    let app = transcript_fixture();
+    let rule = sep(&app, 60);
+    assert!(rule.starts_with("─ 3 messages · 1 tool call ─"), "{rule:?}");
+    assert!(rule.trim_end().ends_with("% ─"), "{rule:?}");
+    // A rule too narrow for both keeps only the percentage.
+    let narrow = sep(&app, 24);
+    assert!(!narrow.contains("message"), "{narrow:?}");
+    assert!(narrow.contains('%'), "{narrow:?}");
+    // Nothing said yet: nothing to count.
+    let empty = sep(&App::new(), 60);
+    assert!(!empty.contains("message"), "{empty:?}");
+    // A lone prompt reads in the singular, and names no calls.
+    let mut asked = App::new();
+    asked.record_user_message("hi");
+    let one = sep(&asked, 60);
+    assert!(one.starts_with("─ 1 message ─"), "{one:?}");
+}
+
+#[test]
+fn the_key_hints_teach_the_entry_step_outside_a_preview() {
+    let hints = |app: &App| {
+        let mut buf = buffer(90, 16);
+        render_tool_view(buf.area, &mut buf, app, &transcript_page(app, 90));
+        row(&buf, 13, 90) // the separator at 12, the scroll keys under it
+    };
+    let mut app = backtrack_app();
+    let keys = hints(&app);
+    assert!(keys.contains("←/→ prev/next entry"), "{keys:?}");
+    assert!(
+        keys.contains("to scroll") && keys.contains("home/end"),
+        "{keys:?}"
+    );
+    // In a backtrack preview the arrows step the highlight instead, and the
+    // row under this one says so — this one stops promising the entry step.
+    app.backtrack.selected = Some(1);
+    let keys = hints(&app);
+    assert!(!keys.contains("prev/next entry"), "{keys:?}");
+    assert!(keys.contains("to scroll"), "{keys:?}");
+}
+
+#[test]
+fn the_cached_entry_map_and_pins_match_a_fresh_build_through_a_session() {
+    // The cache maps its frozen prefix once and its live tail per refresh;
+    // whatever happens to the conversation, what it paints — pins, summary
+    // and all — is what a from-scratch page paints, at every scroll.
+    let mut app = App::new();
+    let mut cache = TranscriptCache::new();
+    let mut check = |app: &mut App, what: &str| {
+        let page = transcript_page(app, 60);
+        assert_eq!(cache.entry_rows(app, 60), page.entry_rows(), "{what}");
+        for scroll in 0..=page.lines.len() {
+            app.tool_scroll = scroll;
+            let mut expected = buffer(60, 12);
+            render_tool_view(expected.area, &mut expected, app, &page);
+            let mut actual = buffer(60, 12);
+            cache.render(actual.area, &mut actual, app);
+            assert_eq!(actual, expected, "{what}: scroll {scroll}");
+        }
+    };
+    check(&mut app, "empty");
+    app.record_user_message("go");
+    check(&mut app, "a prompt");
+    app.begin_stream();
+    app.push_chunk("working on it");
+    check(&mut app, "a streaming reply");
+    app.flush_streaming_segment();
+    app.start_tool("Bash", "seq 1 20", None);
+    check(&mut app, "a running call");
+    app.push_tool_output(&format!("{}\n", numbered_output(20)));
+    check(&mut app, "its streamed output");
+    app.end_tool(&numbered_output(20), true);
+    check(&mut app, "the resolved call");
+    app.push_chunk("done");
+    app.finish_stream();
+    app.end_turn(2);
+    check(&mut app, "the settled turn");
+    app.begin_shell("seq 1 20");
+    check(&mut app, "a running shell command");
+    app.push_tool_output(&format!("{}\n", numbered_output(20)));
+    check(&mut app, "its live output");
+    app.end_tool(&numbered_output(20), true);
+    app.finish_stream();
+    check(&mut app, "the settled shell cell");
+    app.backtrack.selected = Some(0);
+    check(&mut app, "a backtrack highlight");
+    app.backtrack.selected = None;
+    app.queued.push_back(batch(&["later"]));
+    check(&mut app, "a queued message");
+    app.queued.clear();
+    app.load_session(vec![
+        msg(Role::User, "resumed"),
+        msg(Role::Assistant, "hello"),
+    ]);
+    check(&mut app, "a resumed session");
+}
+
+#[test]
+fn appending_to_the_transcript_never_remaps_the_frozen_entries() {
+    // The map is built with the rows, so it shares their guarantee: a
+    // committed item is mapped once (docs/tool-view-performance.md).
+    let mut app = long_output_app();
+    let mut cache = TranscriptCache::new();
+    let before = cache.entry_rows(&app, 60).to_vec();
+    let rendered = cache.item_renders;
+    app.record_user_message("and again");
+    let after = cache.entry_rows(&app, 60).to_vec();
+    assert_eq!(after[..before.len()], before[..]);
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(cache.item_renders, rendered + 1);
+}
+
+#[test]
+fn an_agent_session_views_pager_names_the_agent_and_maps_its_cells() {
+    // The Ctrl+D view's title rule, here too: nothing else on the page says
+    // whose transcript this is. And the agent's own cells pin and step
+    // exactly like the lead's.
+    let mut app = App::new();
+    app.begin_stream();
+    app.start_agent_group(false, &[spec("a1", "Fetch Warsaw weather", false)]);
+    for event in [
+        crate::stream::StreamEvent::ToolStart {
+            name: "Bash".into(),
+            args: "seq 1 40".into(),
+            detail: None,
+            arguments: None,
+        },
+        crate::stream::StreamEvent::ToolEnd {
+            output: numbered_output(40),
+            ok: true,
+            truncated: false,
+            run: crate::stream::ToolRun::default(),
+        },
+    ] {
+        app.apply_agent_event("a1", &event);
+    }
+    let mut buf = buffer(80, 14);
+    render_tool_view(buf.area, &mut buf, &app, &transcript_page(&app, 80));
+    assert!(
+        row(&buf, 0, 80).starts_with("/ T R A N S C R I P T / "),
+        "the lead's transcript names no agent: {:?}",
+        row(&buf, 0, 80)
+    );
+    assert!(agent_transcript_page(&app, 80).is_none());
+    app.open_agent_view("a1");
+    let page = agent_transcript_page(&app, 80).expect("the agent view's page");
+    assert_eq!(
+        Some(page.lines.clone()),
+        agent_transcript_lines(&app, 80),
+        "the page's rows are the rows /export writes"
+    );
+    let header = row_of(&page, "● Bash(seq 1 40)");
+    assert!(page.entry_rows().contains(&header));
+    app.tool_scroll = header + 10;
+    let mut buf = buffer(80, 14);
+    render_tool_view(buf.area, &mut buf, &app, &page);
+    assert!(
+        row(&buf, 0, 80)
+            .starts_with("/ T R A N S C R I P T · general-purpose agent · Fetch Warsaw weather "),
+        "{:?}",
+        row(&buf, 0, 80)
+    );
+    assert_eq!(row(&buf, 1, 80).trim_end(), "● Bash(seq 1 40)");
+    assert_eq!(row(&buf, 2, 80).trim_end(), "     11");
+}
+
+#[test]
+fn no_pinned_row_is_ever_wider_than_the_terminal() {
+    // Down to a single column, whatever the cell: a command far wider than
+    // the row, a shell command, an agent's description, CJK.
+    let mut shell = tool(
+        "echo 天气预报 && seq 1 40",
+        "",
+        ToolStatus::Ok,
+        &numbered_output(40),
+    );
+    shell.shell = true;
+    let mut app = App::new();
+    app.history = vec![
+        HistoryItem::Tool(tool(
+            "Bash",
+            &"curl https://example.com/天气/预报 ".repeat(8),
+            ToolStatus::Failed,
+            &numbered_output(40),
+        )),
+        msg(Role::Shell, "echo 天气预报 && seq 1 40"),
+        HistoryItem::Tool(shell),
+        HistoryItem::AgentGroup(crate::app::AgentGroup {
+            background: false,
+            agents: vec![agent_record("a1", &"查询华沙的天气 ".repeat(6))],
+            timestamp: String::new(),
+            batch: None,
+        }),
+    ];
+    for width in 1..=50u16 {
+        let page = transcript_page(&app, width);
+        let mut pinned = 0;
+        for scroll in 0..page.lines.len() {
+            if let Some(pin) = page.pinned(scroll, 9) {
+                pinned += 1;
+                let text = plain(&pin);
+                assert!(
+                    cols(&text) <= usize::from(width),
+                    "{width} columns: {text:?}"
+                );
+            }
+        }
+        assert!(pinned > 0, "{width} columns: something pins");
+    }
 }

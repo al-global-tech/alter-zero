@@ -201,7 +201,18 @@ which Ctrl+V reads the clipboard from.
   message is never hidden — `docs/queue.md`), scrollable (↑/↓ PgUp/PgDn,
   Home/End jump). It **opens
   pinned to the bottom** and tail-follows new content as it streams in (scroll up
-  to read back; scrolling to the bottom re-engages following). Committed rows
+  to read back; scrolling to the bottom re-engages following). It **says where
+  you are** (`docs/transcript-pager.md` — the Ctrl+D view's three aids, for the
+  transcript): scrolled inside a cell, that cell's header is **pinned** over the
+  body's top row in one row — `● Bash(cargo test …)` while its output scrolls
+  under it, a `!` command's dark `! command` line, an agent's `● Agent(…)`, a
+  thought's `Thought for …` — so nobody scrolls up to see which command printed
+  what they are reading; **←/→ step** from entry to entry (a prompt, a reply, a
+  tool call, a thought), ← opening the header of the cell being read first; and
+  the bottom rule **counts the page** (`9 messages · 14 tool calls`) beside the
+  percentage. The rows themselves are untouched — the pin is painted over the
+  window's top row and nowhere else — and an agent session view's pager gets
+  the same, under a title naming the agent. Committed rows
   stay pre-warmed in compact storage: one text slab, interned styles and
   encoded span lengths. Refreshing the live tail releases unused trailing
   styles while preserving the IDs of retained spans. The pager expands only
@@ -1303,8 +1314,10 @@ file-search worker ► tokio mpsc ───┘                           draw ti
   messages interleaved with each tool's complete output, plus the live tail,
   plus the queued backlog's inset rows — status colour, scroll, wrapped in
   codex's pager chrome: the slash-tiled title row via `tool_view_header`, `~`
-  filler, the percentage separator via `tool_view_separator`, the dim hint
-  rows; the **user** message's **timestamp right-aligned on its
+  filler, the percentage separator via `labeled_separator` with the page's
+  count set into its left end, the dim hint rows, and the entry the window
+  opens inside pinned over the body's top row — `EntryMap::pinned`,
+  `docs/transcript-pager.md`; the **user** message's **timestamp right-aligned on its
   own line below it** in a dim colour — no stamp on assistant/tool/summary items,
   and **never** any in the inline `conversation_lines`); the
   **status indicator** — `status_line` formats each phase (`(0s)` with the token

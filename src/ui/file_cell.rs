@@ -728,6 +728,30 @@ enum DraftWindow {
     Whole,
 }
 
+/// The call a draft **stands for** while the model is still generating it:
+/// running, named for the tool and summarized by the path its arguments
+/// have named so far — what a previewed cell's header is drawn from before
+/// the round's batch announces the real one ([`draft_cell_lines`]), and
+/// what the Ctrl+O pager pins for it (`docs/transcript-pager.md`).
+pub(super) fn generating_call(draft: &crate::app::ToolDraft) -> ToolCall {
+    ToolCall {
+        name: crate::llm::tools::display_name(draft.name()),
+        args: draft.path().unwrap_or_default().to_string(),
+        status: ToolStatus::Running,
+        output: String::new(),
+        timestamp: String::new(),
+        shell: false,
+        truncated: false,
+        context_output: None,
+        arguments: None,
+        approval_note: None,
+        batch: None,
+        call_id: None,
+        position: None,
+        run: crate::stream::ToolRun::default(),
+    }
+}
+
 /// The cell for a **previewed** call — a `write` streaming into its cell
 /// while the model writes it (`docs/write-streaming.md`): the ordinary
 /// `● Write({path})` header, a corner row saying where the call stands, and
@@ -764,22 +788,7 @@ pub(super) fn draft_cell_lines(
     let tool = match queued {
         Some(tool) => tool,
         None => {
-            generating = ToolCall {
-                name: crate::llm::tools::display_name(draft.name()),
-                args: draft.path().unwrap_or_default().to_string(),
-                status: ToolStatus::Running,
-                output: String::new(),
-                timestamp: String::new(),
-                shell: false,
-                truncated: false,
-                context_output: None,
-                arguments: None,
-                approval_note: None,
-                batch: None,
-                call_id: None,
-                position: None,
-                run: crate::stream::ToolRun::default(),
-            };
+            generating = generating_call(draft);
             &generating
         }
     };

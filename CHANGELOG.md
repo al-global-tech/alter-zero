@@ -34,6 +34,17 @@ release heading when a version is cut.
   still being fetched with the old key, since another account can list
   other models (`docs/model-cache.md`).
 
+- **The Ctrl+O transcript says which command you are reading the output
+  of.** Scrolled into a long output, the top row of the view now shows the
+  header of the cell you are inside (`● Bash(cargo test …)`, a `!`
+  command's line, an agent's `● Agent(…)`, a thought), so you no longer
+  scroll up to see what printed it. A command too long for one row is cut
+  with `…`. ←/→ jump to the previous or next entry (a message, a tool call,
+  a thought), with ← going to the top of the one you are reading first, and
+  the bottom rule counts the page (`9 messages · 14 tool calls`). Inside a
+  subagent's view the title names the agent, as Ctrl+D's does
+  (`docs/transcript-pager.md`).
+
 - **`/sponsor` shows where to sponsor the developer.** The page lists the
   GitHub Sponsors link and a contact email, each in a box you can click
   where your terminal follows links, or copy with Enter (`docs/sponsor.md`).

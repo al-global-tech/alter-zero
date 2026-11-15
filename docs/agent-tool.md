@@ -278,8 +278,10 @@ again (`docs/agent-tools.md` *A resume is news when it starts*).
   view: the `/` palette (commands act on the main session, as everywhere),
   the `?` shortcuts band, Ctrl+R history search, and the `@` file picker all
   work with the roster still below them; **Ctrl+O shows the viewed agent's
-  own transcript** (a fresh bounded build — `ui::agent_transcript_lines` —
-  the main cache untouched) and **Ctrl+D its derived context**
+  own transcript** (a fresh bounded build — `ui::agent_transcript_page` —
+  the main cache untouched; titled with the agent, and pinning and stepping
+  through its cells like the lead's, `docs/transcript-pager.md`) and
+  **Ctrl+D its derived context**
   (`ui::context_body` branches on the viewed agent: the body derives from
   the agent's transcript, the `SYSTEM` entry shows the prompt a
   subagent is *actually sent* — the main prompt + the subagent note,
