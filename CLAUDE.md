@@ -390,7 +390,12 @@ eyes shut), `Wiggle`, `Peek` (look, then lean after the eyes), `Dance`
 each moved one over, exact because every glyph is a quadrant block, so the
 bloom (edge to edge) never leans and the sprout (on the block's floor) never
 drops, hops or bounces; the tests read each still back to its half-cell
-shift (`shift_of`). Each mascot's own tables hold the rest: `Signature` (the
+shift (`shift_of`). The one whole-body move that is **not** a shift is
+`Twirl` — the five creatures turning round on the spot, each through two
+hand-drawn squeezes of its own art (`Body::turned`, twelve half-columns then
+six, eyes kept as holes) to the sliver every one of them shares edge-on
+(`EDGE_ON`, the gem's own spin frame) and back, the act closing on crossed
+eyes and a blink. Each mascot's own tables hold the rest: `Signature` (the
 crest's frill ruffling and flaring, the bloom swelling, the sprout's leaf
 swaying, the twin flicking one ear then the other, the skitterer's legs
 skittering, the gem catching the light in two flashes), `Flourish` (a
@@ -398,8 +403,16 @@ ripple along the frill and back, a wobble of the head, two leaves
 unfurling, the ears splaying, a scuttle half a cell each way, the gem
 **spinning** edge-on and back), `Hop` (the gem floating slowly), `Wave`,
 `Cheer` (the sprout's its arms alone), `Patter`, and the light: `Glint`, a
-three-cell band leaning a column a row, and `Glow`, every glyph alike
-(`MascotPose::light`, lifted toward the brightest ink). A move one body
+three-cell band leaning a column a row, `Glow`, every glyph alike, and
+`Ripple`, a ring spreading from the block's middle, a row counting for two
+columns so it is round on screen (`MascotPose::light`, lifted toward the
+brightest ink) — and one move that is **colour**, not light: `Prism`, a
+nine-column rainbow band leaning like the glint, `MascotPose::hue` naming
+each glyph's place along the spectrum and `ui::theme`'s
+`mascot_prism_color` running it through the active theme's own six hues
+(error, warning, success, the gradient's two ends, the thinking purple), so
+it follows `/theme` and keeps to the terminal's colours under `ansi`. A move
+one body
 alone makes is a **trick** (`Trick`: its frames as written and the other
 way round, a named `const` each, one mascot's own, played by
 `Beat::Trick`) — the crest's duck, the bloom's seesaw, shy tuck and
@@ -413,8 +426,8 @@ make; a sided gesture carries its `Side`, and since every mascot is the same
 either side of its middle the other side is the same stills in a mirror.
 What a bar plays is an **act**, a gesture, a trick or a short phrase of them
 (`Cheer, Blink` · `Wave, Wink` · `Doze, Blink, Blink`), from the mascot's
-two lists, `Mascot::moves` (eleven to fifteen) and `Mascot::looks` (six to
-ten) — and **a blink is punctuation**: exactly one look is a bare blink,
+two lists, `Mascot::moves` (fourteen to eighteen) and `Mascot::looks` (six
+to ten) — and **a blink is punctuation**: exactly one look is a bare blink,
 since a mascot whose bars were two-thirds blinks read as one that only ever
 blinks. The schedule is the pure
 `app::mascot_motion(mascot, seed, elapsed) -> MascotMotion { pose, holds }`
@@ -434,13 +447,29 @@ from an epoch `App::set_pulse` latches on the first frame — never from
 launch, since the checkpoint snapshot can hold that frame for seconds — and
 `/clear` and a mascot chosen in `/mascot` reset it
 (`App::restart_banner_motion`), so the banner greets again. The same latch
-is where it **notices the user**: the first frame to find text in a
-composer the last frame found empty, while it moves and is not still
-reacting, records the moment (`banner_noticed`), and
-`app::mascot_motion_noticing` plays `Mascot::notice` there — eyes wide, then
-a happy hop (the sprout's cheer, the gem's sparkle round) — rests to the
-next bar boundary and takes the schedule up again, holds exact across both
-joins. It moves only while
+is where it **attends to the user** (`App::latch_mascot_clocks`): a frame
+that finds the composer touched since the last — its length or its caret
+moved, no copy of the draft kept — records the moment (`banner_stirred`),
+and it **notices** when that touch is the first text in an empty composer
+(while it is not still reacting) or finds it asleep (`banner_noticed`). The
+timeline that reads them is
+`app::mascot_motion_attended(mascot, seed, elapsed, MascotAttention {
+noticed, stirred, patience })`, of which `mascot_motion` is the unattended
+case: at a notice it drops whatever it was doing and plays `Mascot::notice`
+— eyes wide, then a happy hop (the sprout's cheer, the gem's sparkle round)
+— rests to the next bar boundary and takes the schedule up again; and left
+untouched for its patience (`MOTION_SLEEP_AFTER`, three minutes, from its
+launch, the bar it resumed on or its last touch, whichever is latest) it
+**falls asleep** at the next bar boundary: a nod, then `Mascot::slumber`'s
+two poses by turns, a breath out for 2.4 s and in for 1.6 s, each mascot in
+its own way (the crest's frill sinking, the bloom's head swelling, the
+sprout's leaf drooping, the twin's ears half folding, the skitterer sinking
+onto its legs, the gem glowing faintly) — a frame every two seconds or so
+where the schedule drew one every half second, until a key wakes it with
+that same start. Holds stay exact across every join.
+`ALTER_ZERO_MASCOT_SLEEP_SECS` sets the patience for a run
+(`app::mascot_patience`, `0` never sleeping), which is how the smoke suite
+watches it drop off in seconds. It moves only while
 `App::banner_in_motion` — the **Mascot animation** setting on, `history`
 empty, no agent session view — and it is painted **in place**, over the
 committed banner, the one thing above the live region a frame may repaint:
@@ -457,7 +486,8 @@ exit is ever mid-move, a commit under a dozing mascot does not wake it, and
 `header_lines` — what the transcript and `/export` show — is always the
 resting art. The `/mascot` picker's preview moves on a clock of
 its own (`MascotPicker::shown_at`), greeting as the highlight lands on a
-mascot, its flow signed on the selection like `/spinner`'s.
+mascot and sleeping after the same patience on one, its flow signed on the
+selection like `/spinner`'s.
 `ALTER_ZERO_MASCOT_ANIMATION` seeds the row for a run, and the smoke suite
 exports it `0`, since its phases read the banner's art off the screen;
 `smoke.sh` Phase 154), and the **`/spinner` picker** that

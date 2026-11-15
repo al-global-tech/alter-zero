@@ -1486,9 +1486,12 @@ the banner's rows for the moment and they are painted over the seat, diffed,
 inside the frame's synchronized update; a frame that scrolls the screen paints
 the committed rows first, and `restore` settles them on the way out, so no row
 that reaches the terminal's scrollback — or is left behind at exit — is ever
-mid-move. The motion itself is a pure function of time (`app::mascot_motion`),
-and the loop sleeps for exactly a pose's hold, so an idle banner costs one
-frame per pose change and nothing between acts.
+mid-move. The motion itself is a pure function of time and of what the
+mascot knows of the user (`app::mascot_motion_attended` — when typing began,
+when the composer was last touched), and the loop sleeps for exactly a
+pose's hold, so an idle banner costs one frame per pose change and nothing
+between acts, and a banner left alone long enough to fall asleep a frame
+every couple of seconds.
 
 ### The smoke suite defines its own environment
 

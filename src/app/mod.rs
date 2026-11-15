@@ -100,7 +100,8 @@ pub use self::look::{Look, LookFile, MascotFile, SpinnerFile};
 pub use self::mascot::{Mascot, MascotPicker, MascotRow};
 pub use self::mascot_motion::{
     Gesture, MOTION_ACT_EARLIEST, MOTION_ACT_LATEST, MOTION_BAR, MOTION_GREETING_DELAY,
-    MascotMotion, MascotPose, Side, Still, mascot_motion, mascot_motion_noticing,
+    MOTION_SLEEP_AFTER, MascotAttention, MascotMotion, MascotPose, Side, Still, mascot_motion,
+    mascot_motion_attended, mascot_patience,
 };
 pub use self::mcp_menu::{McpAuthView, McpMenu, McpPage, McpServerAction, server_actions};
 pub use self::model_picker::{ModelFetchError, ModelLoad, ModelPicker};
@@ -578,19 +579,28 @@ pub struct App {
     /// entropy at bootstrap ([`seed_mascot_motion`](Self::seed_mascot_motion));
     /// unseeded it is schedule 0. See `docs/mascot-motion.md`.
     mascot_motion_seed: u64,
+    /// How long the mascot stays awake untouched — `None` for the default
+    /// ([`MOTION_SLEEP_AFTER`]). Set at bootstrap from the environment
+    /// ([`set_mascot_patience`](Self::set_mascot_patience)).
+    mascot_patience: Option<Duration>,
     /// The frame-clock reading ([`pulse`](Self::pulse)) of the first frame
     /// the banner was up for — what its mascot's motion counts from. `None`
     /// until a frame latches it ([`set_pulse`](Self::set_pulse)), and again
     /// after `/clear`, whose fresh banner greets from the top.
     banner_epoch: Option<Duration>,
     /// The frame-clock reading at which the banner's mascot last noticed the
-    /// user start typing ([`banner_motion`](Self::banner_motion)). `None`
-    /// until it has, and again after `/clear` and a new mascot, which greet
-    /// instead.
+    /// user — typing began, or a key woke it
+    /// ([`banner_motion`](Self::banner_motion)). `None` until it has, and
+    /// again after `/clear` and a new mascot, which greet instead.
     banner_noticed: Option<Duration>,
-    /// Whether the composer held text at the last frame — how typing that
-    /// begins is told from typing that goes on.
-    composer_had_text: bool,
+    /// The frame-clock reading at which the composer was last touched while
+    /// the banner moved: what keeps its mascot awake a while longer. Reset
+    /// with [`banner_noticed`](Self::banner_noticed).
+    banner_stirred: Option<Duration>,
+    /// The composer's length and caret at the last frame — how a frame
+    /// tells that the composer was touched, and typing that begins from
+    /// typing that goes on.
+    composer_mark: (usize, usize),
     /// The open inline `/spinner` picker; `None` when closed. The ninth
     /// composer-replacing picker, the [`mascot_picker`](Self::mascot_picker)'s
     /// twin over the spinner-style catalog — a **live** page whose every row

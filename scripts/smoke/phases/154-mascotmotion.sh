@@ -23,6 +23,10 @@ smoke_begin
 #     the phase is tagged `serial`;
 #   - typing into the empty composer catches its eye: it reacts at once,
 #     eyes wide and then a glad bounce, whatever its schedule was about;
+#   - left alone it falls asleep — eyes shut, breathing a frame every couple
+#     of seconds, far quieter than its waking schedule — and a key wakes it
+#     with a start (ALTER_ZERO_MASCOT_SLEEP_SECS shortens the three minutes
+#     it otherwise takes);
 #   - the first message freezes it AT REST, in the very frame that commits
 #     the message — colours included, since the greeting opens on a glint —
 #     and it never moves again, on screen or in scrollback;
@@ -256,6 +260,77 @@ else
 	fail "after its eyes went wide the mascot never bounced"
 fi
 expect_has "$(pane "$S154")" -E "^❯ h" "the typed character is not in the composer"
+tmux kill-session -t "$S154" 2>/dev/null
+
+# ---- left alone it falls asleep, and a key wakes it -----------------------
+note "left alone the mascot falls asleep, breathing slowly"
+# Eight seconds of patience instead of three minutes: awake for its first
+# two bars, it nods off as the third opens and from then on only breathes —
+# eyes shut, the frill half down and up again, four seconds a breath.
+SLEEPY="env $CFG_ENV_NOHIST ALTER_ZERO_MASCOT_ANIMATION=1 ALTER_ZERO_MASCOT_SLEEP_SECS=8 ALTER_ZERO_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN"
+SHUT_FACE="▝▜█████▛▘"
+FRILL_OUT=" ▄▄▙▄▟▄▄"
+launch "$S154" 80 24 "$SLEEPY"
+launched="$(date +%s%N)"
+sleep_until $((launched + 9500000000))
+asleep="$(pane "$S154" | head -3)"
+dump "asleep" "$asleep"
+has "$asleep" -F -- "$SHUT_FACE" || fail "the mascot is not asleep 9.5s into a run with 8s of patience"
+# Asleep it draws a frame a breath-half — three or so in six seconds, where
+# its waking schedule draws ten.
+breath_frames="$(pane_frames "$S154" 6)"
+note "frames drawn over 6s asleep: $breath_frames"
+if [ "$breath_frames" -lt 2 ] || [ "$breath_frames" -gt 5 ]; then
+	fail "a sleeping mascot drew $breath_frames frames in 6s (a breath is 4s: expected 2 to 5)"
+fi
+# Both halves of the breath show, and the eyes stay shut through each.
+saw_out="" saw_in=""
+deadline=$(($(date +%s%N) + 5 * 1000000000))
+while [ "$(date +%s%N)" -lt "$deadline" ]; do
+	art="$(pane "$S154" | head -3)"
+	if ! has "$art" -F -- "$SHUT_FACE"; then
+		dump "an eye open in its sleep" "$art"
+		fail "the sleeping mascot opened its eyes with nobody typing"
+	fi
+	if has "$art" -F -- "$FRILL_OUT"; then saw_out=1; fi
+	if has "$art" -F -- "$REST_FRILL"; then saw_in=1; fi
+	sleep 0.05
+done
+[ -n "$saw_out" ] && [ -n "$saw_in" ] || fail "the sleeping mascot does not breathe (frill down: ${saw_out:-no}, up: ${saw_in:-no})"
+
+note "a key wakes it with a start"
+type_text "$S154" "h"
+typed="$(date +%s%N)"
+woke=""
+while [ "$(date +%s%N)" -lt $((typed + 2000000000)) ]; do
+	art="$(pane "$S154" | head -3)"
+	if ! has "$art" -F -- "$SHUT_FACE" || has "$art" -F -- "$GLAD_FACE"; then
+		woke="$art"
+		break
+	fi
+	sleep 0.02
+done
+if [ -n "$woke" ]; then
+	dump "woken" "$woke"
+else
+	fail "typing did not wake the sleeping mascot (2s)"
+fi
+# Its reaction over, it is back at rest with its eyes open: awake again.
+# (Polled, since its next act may already be under way.)
+awake=""
+deadline=$(($(date +%s%N) + 5 * 1000000000))
+while [ "$(date +%s%N)" -lt "$deadline" ]; do
+	if at_rest "$(pane "$S154")"; then
+		awake=1
+		break
+	fi
+	sleep 0.05
+done
+[ -n "$awake" ] || {
+	dump "after waking" "$(pane "$S154" | head -3)"
+	fail "the woken mascot never settled at rest with its eyes open (5s)"
+}
+expect_has "$(pane "$S154")" -E "^❯ h" "the key that woke it is not in the composer"
 tmux kill-session -t "$S154" 2>/dev/null
 
 # ---- the first cell freezes it at rest ----------------------------------

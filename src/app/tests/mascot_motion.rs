@@ -252,8 +252,9 @@ fn eye_region(mascot: Mascot) -> Vec<(usize, usize)> {
     }
 }
 
-/// What a pose paints: its rows, and the glint and the glow on them.
-type Painted = (Vec<String>, Option<i8>, u8);
+/// What a pose paints: its rows, and the light on them — a glint, a glow, a
+/// ripple, a rainbow band.
+type Painted = (Vec<String>, Option<i8>, u8, Option<u8>, Option<i8>);
 
 /// An act as it plays: every pose it goes through and how long each is held.
 type Played = Vec<(MascotPose, Duration)>;
@@ -265,7 +266,29 @@ type ActKey = (Kind, usize, bool);
 /// What a pose paints. Two poses that paint the same are the same frame,
 /// however they were put together.
 fn painted(pose: &MascotPose) -> Painted {
-    (pose.rows(), pose.glint, pose.glow)
+    (pose.rows(), pose.glint, pose.glow, pose.ripple, pose.prism)
+}
+
+/// The timeline of a mascot the user keeps awake — one whose composer was
+/// touched this very moment, so it never falls asleep: its schedule alone,
+/// for as long as a test cares to walk it.
+fn kept_awake(mascot: Mascot, seed: u64, at: Duration) -> MascotMotion {
+    let attention = MascotAttention {
+        stirred: Some(at),
+        ..MascotAttention::default()
+    };
+    mascot_motion_attended(mascot, seed, at, attention)
+}
+
+/// The timeline of a mascot that noticed the user begin to type at
+/// `noticed`, and has not been touched since.
+fn noticing(mascot: Mascot, seed: u64, at: Duration, noticed: Duration) -> MascotMotion {
+    let attention = MascotAttention {
+        noticed: Some(noticed),
+        stirred: Some(noticed),
+        patience: None,
+    };
+    mascot_motion_attended(mascot, seed, at, attention)
 }
 
 /// Every pose the timeline visits in `[from, from + span)`, with the moment
@@ -274,7 +297,7 @@ fn walk(mascot: Mascot, seed: u64, from: Duration, span: Duration) -> Vec<(Durat
     let mut visited = Vec::new();
     let mut at = from;
     while at < from + span {
-        let motion = mascot_motion(mascot, seed, at);
+        let motion = kept_awake(mascot, seed, at);
         assert!(motion.holds > Duration::ZERO, "a pose holds for a while");
         visited.push((at, motion.pose));
         at += motion.holds;
@@ -302,7 +325,7 @@ fn folded(poses: Vec<MascotPose>) -> Vec<MascotPose> {
 /// opens at rest, and that rest holds until the act.
 fn act_start(mascot: Mascot, seed: u64, bar: u32) -> Duration {
     let opens = MOTION_BAR * bar;
-    let motion = mascot_motion(mascot, seed, opens);
+    let motion = kept_awake(mascot, seed, opens);
     assert_eq!(
         motion.pose,
         MascotPose::rest(mascot),
@@ -356,7 +379,7 @@ fn heard(mascot: Mascot, seed: u64, bar: u32) -> Played {
     let mut spans = Vec::new();
     let mut at = act_start(mascot, seed, bar);
     while at < closes {
-        let motion = mascot_motion(mascot, seed, at);
+        let motion = kept_awake(mascot, seed, at);
         spans.push((motion.pose, motion.holds));
         at += motion.holds;
     }
@@ -432,54 +455,57 @@ fn turn_of(bar: u32) -> (Kind, u64) {
 
 // ===== the stills =====
 
+/// Hold `rows` to the art block's shape: a pose is drawn in the resting
+/// art's place, so it must fit there — the same rows, never wider than the
+/// block, single-width glyphs only (a wide glyph shears the row —
+/// docs/table-streaming.md "Wide glyphs"): block elements, or a spark in a
+/// cell the resting art leaves blank.
+fn assert_fits_the_block(mascot: Mascot, what: &str, rows: &[String]) {
+    let rest = rest_rows(mascot);
+    assert_eq!(
+        rows.len(),
+        rest.len(),
+        "{} {what}: a still's row count",
+        mascot.name()
+    );
+    for (r, row) in rows.iter().enumerate() {
+        assert!(
+            cols(row) <= mascot.art_width(),
+            "{} {what}: {row:?} overflows the art block",
+            mascot.name()
+        );
+        assert_eq!(
+            cols(row),
+            row.chars().count(),
+            "{} {what}: {row:?} holds a wide glyph",
+            mascot.name()
+        );
+        for (c, glyph_here) in row.chars().enumerate() {
+            let block = glyph_here == ' ' || ('\u{2580}'..='\u{259F}').contains(&glyph_here);
+            let spark = SPARKS.contains(&glyph_here) && glyph(&rest, r, c) == ' ';
+            assert!(
+                block || spark,
+                "{} {what}: {glyph_here:?} at {r},{c} in {row:?}",
+                mascot.name()
+            );
+        }
+        assert_eq!(
+            row.trim_end(),
+            row,
+            "{} {what}: {row:?} trails blanks the resting art never has",
+            mascot.name()
+        );
+    }
+}
+
 #[test]
 fn every_still_keeps_the_art_blocks_shape() {
-    // A pose is drawn in the resting art's place, so it must fit there: the
-    // same rows, never wider than the block, single-width glyphs only (a wide
-    // glyph shears the row — docs/table-streaming.md "Wide glyphs") — block
-    // elements, or a spark in a cell the resting art leaves blank.
     for mascot in Mascot::ALL {
-        let rest = rest_rows(mascot);
         for (what, stills) in everything(mascot) {
             assert!(!stills.is_empty(), "{} has no {what}", mascot.name());
             for still in &stills {
                 assert!(still.hold > Duration::ZERO);
-                let rows = still.pose.rows();
-                assert_eq!(
-                    rows.len(),
-                    rest.len(),
-                    "{} {what}: a still's row count",
-                    mascot.name()
-                );
-                for (r, row) in rows.iter().enumerate() {
-                    assert!(
-                        cols(row) <= mascot.art_width(),
-                        "{} {what}: {row:?} overflows the art block",
-                        mascot.name()
-                    );
-                    assert_eq!(
-                        cols(row),
-                        row.chars().count(),
-                        "{} {what}: {row:?} holds a wide glyph",
-                        mascot.name()
-                    );
-                    for (c, glyph_here) in row.chars().enumerate() {
-                        let block =
-                            glyph_here == ' ' || ('\u{2580}'..='\u{259F}').contains(&glyph_here);
-                        let spark = SPARKS.contains(&glyph_here) && glyph(&rest, r, c) == ' ';
-                        assert!(
-                            block || spark,
-                            "{} {what}: {glyph_here:?} at {r},{c} in {row:?}",
-                            mascot.name()
-                        );
-                    }
-                    assert_eq!(
-                        row.trim_end(),
-                        row,
-                        "{} {what}: {row:?} trails blanks the resting art never has",
-                        mascot.name()
-                    );
-                }
+                assert_fits_the_block(mascot, &what, &still.pose.rows());
             }
         }
     }
@@ -701,6 +727,8 @@ fn every_mascot_has_the_moves_every_body_can_make() {
             Gesture::Signature,
             Gesture::Flourish(Side::Left),
             Gesture::Glow,
+            Gesture::Ripple,
+            Gesture::Prism(Side::Left),
             Gesture::Glint(Side::Left),
         ] {
             assert!(
@@ -1704,6 +1732,123 @@ fn pattering_feet_trade_places() {
     }
 }
 
+// ===== the twirl =====
+
+/// The leftmost and rightmost half columns of `rows` that hold ink.
+fn extent(rows: &[String]) -> (usize, usize) {
+    let grid = half_cells(rows);
+    let inked: Vec<usize> = (0..HALF_COLS)
+        .filter(|&x| grid.iter().any(|row| row[x]))
+        .collect();
+    (inked[0], inked[inked.len() - 1])
+}
+
+/// How many half cells of `rows` are holes: blank, with ink somewhere to
+/// the left, the right, above and below — what an open eye is.
+fn holes(rows: &[String]) -> usize {
+    let grid = half_cells(rows);
+    let mut count = 0;
+    for y in 0..grid.len() {
+        for x in 0..HALF_COLS {
+            let enclosed = !grid[y][x]
+                && grid[y][..x].iter().any(|&inked| inked)
+                && grid[y][x + 1..].iter().any(|&inked| inked)
+                && grid[..y].iter().any(|row| row[x])
+                && grid[y + 1..].iter().any(|row| row[x]);
+            count += usize::from(enclosed);
+        }
+    }
+    count
+}
+
+#[test]
+fn an_open_eye_is_a_hole_in_the_face() {
+    // What the twirl's and the sleep's tests stand on: at rest each eye is
+    // two half cells of hole — the gem's one facet likewise — and nothing
+    // else about a mascot is enclosed.
+    for mascot in Mascot::ALL {
+        assert_eq!(
+            holes(&rest_rows(mascot)),
+            eyes(mascot).len() * 2,
+            "{}",
+            mascot.name()
+        );
+    }
+}
+
+#[test]
+fn a_twirl_turns_the_mascot_edge_on_and_back() {
+    for mascot in TWO_EYED {
+        let rest = rest_rows(mascot);
+        let width = mascot.art_width();
+        let stills = mascot.stills(Gesture::Twirl);
+        assert_eq!(stills.len(), 5, "{}", mascot.name());
+        // It comes back the way it went…
+        let mut back = poses(&stills);
+        back.reverse();
+        assert_eq!(back, poses(&stills), "{}", mascot.name());
+        // …narrowing about its own middle at every step, to one cell
+        // edge-on.
+        let span = |rows: &[String]| {
+            let (left, right) = extent(rows);
+            assert_eq!(
+                left,
+                HALF_COLS - 1 - right,
+                "{}: off its middle",
+                mascot.name()
+            );
+            right - left + 1
+        };
+        let spans: Vec<usize> = stills[..3]
+            .iter()
+            .map(|still| span(&still.pose.rows()))
+            .collect();
+        let (rest_left, rest_right) = extent(&rest);
+        assert!(
+            rest_right - rest_left + 1 > spans[0] && spans[0] > spans[1] && spans[1] > spans[2],
+            "{}: {spans:?}",
+            mascot.name()
+        );
+        assert_eq!(spans[2], 2, "{}: edge-on is one cell wide", mascot.name());
+        for still in &stills {
+            let rows = still.pose.rows();
+            assert_eq!(
+                mirrored(&rows, width),
+                rows,
+                "{}: a turn has no side",
+                mascot.name()
+            );
+            // As tall as it stands: its top and its feet stay where they are.
+            for (row, glyphs) in rows.iter().enumerate() {
+                assert_eq!(
+                    glyphs.trim().is_empty(),
+                    rest[row].trim().is_empty(),
+                    "{}: row {row} of {rows:?}",
+                    mascot.name()
+                );
+            }
+            assert_eq!((still.pose.glint, still.pose.glow), (None, 0));
+        }
+        // Its eyes stay on its face, closer together, until it is edge-on.
+        assert_eq!(holes(&stills[0].pose.rows()), 2, "{}", mascot.name());
+        assert_eq!(holes(&stills[1].pose.rows()), 2, "{}", mascot.name());
+        assert_eq!(holes(&stills[2].pose.rows()), 0, "{}", mascot.name());
+    }
+    // The gem's flourish is its spin; it has no second one.
+    assert!(Mascot::Gem.stills(Gesture::Twirl).is_empty());
+}
+
+#[test]
+fn every_mascot_edge_on_is_the_same_sliver() {
+    // Edge-on there is nothing of a mascot to tell it by — the gem's own
+    // spin passes through the same still.
+    let edge = |mascot: Mascot, gesture: Gesture| mascot.stills(gesture)[2].pose.rows();
+    let gem = edge(Mascot::Gem, Gesture::Flourish(Side::Left));
+    for mascot in TWO_EYED {
+        assert_eq!(edge(mascot, Gesture::Twirl), gem, "{}", mascot.name());
+    }
+}
+
 // ===== the tricks: what one body alone does =====
 
 /// The stills of `trick` as `mascot` plays it, as written.
@@ -2108,9 +2253,11 @@ fn only_the_sided_gestures_change_in_a_mirror() {
         Gesture::Signature,
         Gesture::Hop,
         Gesture::HappyHop,
+        Gesture::Twirl,
         Gesture::Cheer,
         Gesture::Patter,
         Gesture::Glow,
+        Gesture::Ripple,
     ] {
         assert_eq!(gesture.mirrored(), gesture);
     }
@@ -2127,13 +2274,14 @@ fn only_the_sided_gestures_change_in_a_mirror() {
         Gesture::Wave,
         Gesture::Tap,
         Gesture::Glint,
+        Gesture::Prism,
     ] {
         let (left, right) = (sided(Side::Left), sided(Side::Right));
         assert_eq!(left.mirrored(), right);
         assert_eq!(right.mirrored(), left);
     }
     // Every gesture is listed, each sided one both ways.
-    assert_eq!(Gesture::ALL.len(), 11 + 12 * 2);
+    assert_eq!(Gesture::ALL.len(), 13 + 13 * 2);
     for gesture in Gesture::ALL {
         assert!(Gesture::ALL.contains(&gesture.mirrored()));
     }
@@ -2295,6 +2443,168 @@ fn a_glow_swells_and_fades_over_the_whole_mascot() {
 
 // ===== the acts =====
 
+/// Whether `pose` tints any glyph of its art with a hue.
+fn tints_something(pose: &MascotPose) -> bool {
+    (0..pose.rows().len()).any(|row| (0..9).any(|col| pose.hue(col, row).is_some()))
+}
+
+/// How far a glyph is from the middle of the block, in columns — a row
+/// counts for two, a cell being twice as tall as it is wide.
+fn from_middle(col: usize, row: usize) -> f32 {
+    let (across, down) = (col as f32 - 4.0, (row as f32 - 1.0) * 2.0);
+    (across * across + down * down).sqrt()
+}
+
+#[test]
+fn a_ripple_of_light_spreads_from_the_middle() {
+    for mascot in Mascot::ALL {
+        let rest = rest_rows(mascot);
+        let stills = mascot.stills(Gesture::Ripple);
+        assert!(
+            stills.len() >= 5,
+            "{}: {} stills",
+            mascot.name(),
+            stills.len()
+        );
+        let mut last_reach = -1.0_f32;
+        for (index, still) in stills.iter().enumerate() {
+            let pose = still.pose;
+            assert_eq!(pose.rows(), rest, "light moves no glyph");
+            assert_eq!(pose.ripple, Some(index as u8), "a column further a still");
+            assert_eq!((pose.glint, pose.glow, pose.prism), (None, 0, None));
+            assert!(
+                lights_something(&pose),
+                "{}: still {index} lights nothing",
+                mascot.name()
+            );
+            // The ring: its light sits further from the middle each still.
+            let (mut weight, mut reach) = (0.0_f32, 0.0_f32);
+            for (row, glyphs) in rest.iter().enumerate() {
+                for col in 0..glyphs.chars().count() {
+                    let light = pose.light(col, row);
+                    assert!((0.0..=1.0).contains(&light));
+                    if glyph(&rest, row, col) == ' ' {
+                        assert_eq!(light, 0.0, "light shows on ink");
+                    }
+                    weight += light;
+                    reach += light * from_middle(col, row);
+                }
+            }
+            let reach = reach / weight;
+            assert!(
+                reach > last_reach,
+                "{}: still {index} reaches {reach}, the last {last_reach}",
+                mascot.name()
+            );
+            last_reach = reach;
+        }
+        // It starts in the very middle, at full strength, and nowhere
+        // further than a cell away.
+        let first = stills[0].pose;
+        assert_eq!(first.light(4, 1), 1.0, "{}", mascot.name());
+        assert_eq!(first.light(1, 1), 0.0, "{}", mascot.name());
+        // …and has left the middle by the time it reaches the edge.
+        assert_eq!(stills[stills.len() - 1].pose.light(4, 1), 0.0);
+        let whole: Duration = stills.iter().map(|still| still.hold).sum();
+        assert!(whole <= ms(500), "{}: a pulse, not a wash", mascot.name());
+    }
+}
+
+#[test]
+fn a_rainbow_band_crosses_the_mascot() {
+    for mascot in Mascot::ALL {
+        let rest = rest_rows(mascot);
+        let stills = mascot.stills(Gesture::Prism(Side::Left));
+        let centres: Vec<i8> = stills
+            .iter()
+            .map(|still| still.pose.prism.expect("a band"))
+            .collect();
+        assert!(
+            centres.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{}: a column a still, left to right: {centres:?}",
+            mascot.name()
+        );
+        for still in &stills {
+            let pose = still.pose;
+            assert_eq!(pose.rows(), rest, "colour moves no glyph");
+            assert_eq!((pose.glint, pose.glow, pose.ripple), (None, 0, None));
+            assert!(!lights_something(&pose), "a band of colour, not of light");
+            assert!(
+                tints_something(&pose),
+                "{}: the band at {:?} tints nothing",
+                mascot.name(),
+                pose.prism
+            );
+            for (row, glyphs) in rest.iter().enumerate() {
+                for col in 0..9 {
+                    if glyphs.chars().nth(col).is_none_or(|glyph| glyph == ' ') {
+                        assert_eq!(pose.hue(col, row), None, "colour shows on ink");
+                    }
+                }
+            }
+        }
+        // Every glyph is washed whole as the band passes over it…
+        for (row, glyphs) in rest.iter().enumerate() {
+            for (col, glyph) in glyphs.chars().enumerate() {
+                if glyph == ' ' {
+                    continue;
+                }
+                assert!(
+                    stills.iter().any(|still| still
+                        .pose
+                        .hue(col, row)
+                        .is_some_and(|(_, strength)| strength == 1.0)),
+                    "{}: {row},{col} never wears the band",
+                    mascot.name()
+                );
+            }
+        }
+        // …and the sweep off the edges is no still at all: it opens and
+        // closes on a tinted mascot, a column either side of which is none.
+        let outside = |centre: i8| {
+            let mut pose = MascotPose::rest(mascot);
+            pose.prism = Some(centre);
+            pose
+        };
+        assert!(!tints_something(&outside(centres[0] - 1)));
+        assert!(!tints_something(&outside(centres[centres.len() - 1] + 1)));
+        // From the right it is the same sweep backwards.
+        let mut backwards = poses(&mascot.stills(Gesture::Prism(Side::Right)));
+        backwards.reverse();
+        assert_eq!(backwards, poses(&stills), "{}", mascot.name());
+    }
+}
+
+#[test]
+fn the_band_holds_the_spectrum_in_order_and_leans_like_the_glint() {
+    // The skitterer's upper rows are solid, so every cell under the band
+    // shows it. Centred on the block the band covers all nine columns.
+    let mut pose = MascotPose::rest(Mascot::Skiter);
+    pose.prism = Some(4);
+    let across: Vec<(f32, f32)> = (0..9)
+        .map(|col| pose.hue(col, 1).expect("under the band"))
+        .collect();
+    let places: Vec<f32> = across.iter().map(|&(place, _)| place).collect();
+    assert!(
+        places.windows(2).all(|pair| pair[1] > pair[0]),
+        "one end of the spectrum to the other: {places:?}"
+    );
+    assert!(places[0] < 0.1 && places[8] > 0.9, "{places:?}");
+    assert!(
+        (places[4] - 0.5).abs() < 1e-6,
+        "the middle hue in the middle"
+    );
+    // Whole across the band, fading on its outermost column.
+    let strengths: Vec<f32> = across.iter().map(|&(_, strength)| strength).collect();
+    assert_eq!(strengths[1..8], [1.0; 7]);
+    assert_eq!((strengths[0], strengths[8]), (0.5, 0.5));
+    // It leans a column a row, like a `/`: the row above wears each hue a
+    // column further right.
+    for col in 1..8 {
+        assert_eq!(pose.hue(col + 1, 0), pose.hue(col, 1), "col {col}");
+    }
+}
+
 #[test]
 fn every_mascot_has_plenty_of_moves_and_of_looks() {
     for mascot in Mascot::ALL {
@@ -2350,6 +2660,30 @@ fn a_mascot_blinks_twice_as_it_wakes() {
         assert_eq!(
             after,
             [&Beat::Do(Gesture::Blink), &Beat::Do(Gesture::Blink)]
+        );
+    }
+}
+
+#[test]
+fn a_twirl_leaves_it_dizzy() {
+    // Round it goes — and its eyes cross, and it blinks them straight.
+    for mascot in TWO_EYED {
+        let twirl = mascot
+            .moves()
+            .iter()
+            .find(|act| act.contains(&Beat::Do(Gesture::Twirl)))
+            .expect("it twirls");
+        let after: Vec<&Beat> = twirl
+            .iter()
+            .skip_while(|beat| **beat != Beat::Do(Gesture::Twirl))
+            .skip(1)
+            .filter(|beat| matches!(beat, Beat::Do(_)))
+            .collect();
+        assert_eq!(
+            after,
+            [&Beat::Do(Gesture::Cross), &Beat::Do(Gesture::Blink)],
+            "{}",
+            mascot.name()
         );
     }
 }
@@ -2537,7 +2871,7 @@ fn every_bar_opens_and_closes_at_rest() {
                 let opens = MOTION_BAR * bar;
                 for into in (0..=600).step_by(50) {
                     assert_eq!(
-                        mascot_motion(mascot, seed, opens + ms(into)).pose,
+                        kept_awake(mascot, seed, opens + ms(into)).pose,
                         rest,
                         "{} seed {seed} bar {bar}: {into}ms in",
                         mascot.name()
@@ -2546,7 +2880,7 @@ fn every_bar_opens_and_closes_at_rest() {
                 let closes = opens + MOTION_BAR;
                 for before in (1..=700).step_by(50) {
                     assert_eq!(
-                        mascot_motion(mascot, seed, closes - ms(before)).pose,
+                        kept_awake(mascot, seed, closes - ms(before)).pose,
                         rest,
                         "{} seed {seed} bar {bar}: {before}ms before its end",
                         mascot.name()
@@ -2656,7 +2990,7 @@ fn a_hold_runs_exactly_to_the_next_pose_that_differs() {
                     mascot.name()
                 );
                 assert_eq!(
-                    mascot_motion(mascot, seed, next_at - ms(1)).pose,
+                    kept_awake(mascot, seed, next_at - ms(1)).pose,
                     pose,
                     "{} seed {seed}: the pose from {at:?} changed early",
                     mascot.name()
@@ -2667,13 +3001,13 @@ fn a_hold_runs_exactly_to_the_next_pose_that_differs() {
 }
 
 #[test]
-fn a_resting_mascot_sleeps_across_the_bar_boundary() {
+fn a_resting_mascot_asks_for_nothing_until_its_next_act() {
     // Between acts nothing is drawn at all: the rest after one act holds
     // straight through to the next bar's act, never waking at the boundary.
     for seed in SEEDS {
         for bar in 1..BARS {
             let closing = MOTION_BAR * (bar + 1) - ms(200);
-            let motion = mascot_motion(Mascot::Crest, seed, closing);
+            let motion = kept_awake(Mascot::Crest, seed, closing);
             assert_eq!(motion.pose, MascotPose::rest(Mascot::Crest));
             assert_eq!(
                 closing + motion.holds,
@@ -3017,16 +3351,23 @@ fn the_schedule_is_the_seeds() {
 
 #[test]
 fn the_timeline_runs_for_as_long_as_the_session_idles() {
-    // A banner left up for a day still answers at once and still rests.
+    // A banner left up for a day still answers at once: fast asleep, a
+    // breath at a time — and one kept awake all day still plays its bars.
     let day = Duration::from_secs(24 * 60 * 60);
     for mascot in Mascot::ALL {
         let motion = mascot_motion(mascot, 9, day);
         assert!(motion.holds > Duration::ZERO);
-        assert!(motion.holds <= MOTION_BAR * 2);
+        assert!(motion.holds <= MOTION_BAR);
         assert_eq!(motion.pose.rows().len(), mascot.art().len());
+        assert_eq!(holes(&motion.pose.rows()), 0, "{}: asleep", mascot.name());
+        let awake = kept_awake(mascot, 9, day);
+        assert!(awake.holds > Duration::ZERO);
+        assert!(awake.holds <= MOTION_BAR * 2);
     }
     // …and at the end of time it does not overflow.
     let motion = mascot_motion(Mascot::Crest, u64::MAX, Duration::MAX);
+    assert!(motion.holds > Duration::ZERO);
+    let motion = kept_awake(Mascot::Crest, u64::MAX, Duration::MAX);
     assert!(motion.holds > Duration::ZERO);
 }
 
@@ -3082,7 +3423,7 @@ fn a_mascot_reacts_the_moment_it_notices_the_user() {
                 let mut heard: Played = Vec::new();
                 let mut at = noticed;
                 while at < end {
-                    let motion = mascot_motion_noticing(mascot, seed, at, noticed);
+                    let motion = noticing(mascot, seed, at, noticed);
                     heard.push((motion.pose, motion.holds));
                     at += motion.holds;
                 }
@@ -3104,7 +3445,7 @@ fn after_noticing_it_rests_and_takes_its_schedule_up_at_the_next_bar() {
             for noticed in NOTICED {
                 let end = noticed + length(mascot, mascot.notice());
                 let resume = resumes(mascot, noticed);
-                let settled = mascot_motion_noticing(mascot, seed, end, noticed);
+                let settled = noticing(mascot, seed, end, noticed);
                 assert_eq!(settled.pose, MascotPose::rest(mascot));
                 let bar = u32::try_from(resume.as_millis() / MOTION_BAR.as_millis()).expect("bar");
                 assert_eq!(
@@ -3114,8 +3455,8 @@ fn after_noticing_it_rests_and_takes_its_schedule_up_at_the_next_bar() {
                     mascot.name()
                 );
                 for (at, pose) in walk(mascot, seed, resume, MOTION_BAR * 3) {
-                    let motion = mascot_motion_noticing(mascot, seed, at, noticed);
-                    assert_eq!(motion, mascot_motion(mascot, seed, at), "{at:?}");
+                    let motion = noticing(mascot, seed, at, noticed);
+                    assert_eq!(motion, kept_awake(mascot, seed, at), "{at:?}");
                     assert_eq!(motion.pose, pose);
                 }
             }
@@ -3132,7 +3473,7 @@ fn until_it_notices_its_schedule_is_untouched() {
                     if at >= noticed {
                         break;
                     }
-                    let motion = mascot_motion_noticing(mascot, seed, at, noticed);
+                    let motion = noticing(mascot, seed, at, noticed);
                     assert_eq!(motion.pose, pose, "{} seed {seed} {at:?}", mascot.name());
                 }
             }
@@ -3149,7 +3490,7 @@ fn a_notice_keeps_every_hold_exact() {
                 let mut visited = Vec::new();
                 let mut at = Duration::ZERO;
                 while at < noticed + MOTION_BAR * 4 {
-                    let motion = mascot_motion_noticing(mascot, seed, at, noticed);
+                    let motion = noticing(mascot, seed, at, noticed);
                     assert!(motion.holds > Duration::ZERO);
                     visited.push((at, motion.pose));
                     at += motion.holds;
@@ -3163,13 +3504,306 @@ fn a_notice_keeps_every_hold_exact() {
                         mascot.name()
                     );
                     assert_eq!(
-                        mascot_motion_noticing(mascot, seed, next_at - ms(1), noticed).pose,
+                        noticing(mascot, seed, next_at - ms(1), noticed).pose,
                         pose,
                         "{} seed {seed} noticed {noticed:?}: the pose from {at:?} changed early",
                         mascot.name()
                     );
                 }
             }
+        }
+    }
+}
+
+// ===== sleep =====
+
+/// When a mascot roused at `roused` — and not since — is asleep from: the
+/// first bar boundary a whole `MOTION_SLEEP_AFTER` later.
+fn asleep_from(roused: Duration) -> Duration {
+    let bar = MOTION_BAR.as_millis();
+    let due = (roused + MOTION_SLEEP_AFTER).as_millis();
+    ms(u64::try_from(due.div_ceil(bar) * bar).expect("a short test"))
+}
+
+/// The poses a sleeping mascot goes through from `from`, where it nods off:
+/// the nod, then a breath out and a breath in.
+fn slumber(mascot: Mascot, seed: u64, from: Duration) -> [MascotMotion; 3] {
+    let nod = mascot_motion(mascot, seed, from);
+    let out = mascot_motion(mascot, seed, from + nod.holds);
+    let breath_in = mascot_motion(mascot, seed, from + nod.holds + out.holds);
+    [nod, out, breath_in]
+}
+
+#[test]
+fn a_mascot_left_alone_falls_asleep() {
+    for mascot in Mascot::ALL {
+        let rest = MascotPose::rest(mascot);
+        for seed in SEEDS {
+            let from = asleep_from(Duration::ZERO);
+            // Awake to the end of its last bar, which closes at rest — and
+            // that rest runs exactly to the moment it nods off.
+            let before = mascot_motion(mascot, seed, from - ms(1));
+            assert_eq!(before.pose, rest, "{}", mascot.name());
+            assert_eq!(before.holds, ms(1));
+            let [nod, out, breath_in] = slumber(mascot, seed, from);
+            assert_ne!(
+                painted(&nod.pose),
+                painted(&rest),
+                "{}: it nods off",
+                mascot.name()
+            );
+            assert!(nod.holds <= ms(600), "{}: a nod is brief", mascot.name());
+            // Then it breathes: two poses by turns, slowly, eyes shut in both.
+            assert_ne!(
+                painted(&out.pose),
+                painted(&breath_in.pose),
+                "{}",
+                mascot.name()
+            );
+            for breath in [out, breath_in] {
+                assert!(
+                    breath.holds >= ms(1_500),
+                    "{}: a breath is slow",
+                    mascot.name()
+                );
+                assert_eq!(
+                    holes(&breath.pose.rows()),
+                    0,
+                    "{}: an eye open in its sleep: {:?}",
+                    mascot.name(),
+                    breath.pose.rows()
+                );
+            }
+            let mut at = from + nod.holds;
+            for round in 0..4 {
+                for breath in [out, breath_in] {
+                    assert_eq!(
+                        mascot_motion(mascot, seed, at),
+                        breath,
+                        "{} breath {round}",
+                        mascot.name()
+                    );
+                    at += breath.holds;
+                }
+            }
+            // …for as long as it is left alone.
+            let much_later = mascot_motion(mascot, seed, from + Duration::from_secs(3 * 60 * 60));
+            assert!(
+                much_later.pose == out.pose || much_later.pose == breath_in.pose,
+                "{}",
+                mascot.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sleeping_mascot_keeps_to_the_art_block() {
+    for mascot in Mascot::ALL {
+        for (index, breath) in slumber(mascot, 0, asleep_from(Duration::ZERO))
+            .iter()
+            .enumerate()
+        {
+            let rows = breath.pose.rows();
+            assert_fits_the_block(mascot, &format!("asleep {index}"), &rows);
+            assert_eq!(breath.pose.glint, None);
+            assert_eq!(breath.pose.prism, None);
+        }
+    }
+}
+
+#[test]
+fn every_mascot_sleeps_in_its_own_way() {
+    // The crest's frill sinks and rises with its breath, the bloom's head
+    // swells, the sprout's leaf droops, the twin's ears half fold, the
+    // skitterer sinks onto its legs — and a gem, which has no breath,
+    // glows faintly and goes dark.
+    let mut seen: Vec<[Painted; 2]> = Vec::new();
+    for mascot in Mascot::ALL {
+        let [_, out, breath_in] = slumber(mascot, 0, asleep_from(Duration::ZERO));
+        let pair = [painted(&out.pose), painted(&breath_in.pose)];
+        assert!(!seen.contains(&pair), "{}: a borrowed sleep", mascot.name());
+        seen.push(pair);
+        if mascot == Mascot::Gem {
+            assert_eq!(
+                out.pose.rows(),
+                breath_in.pose.rows(),
+                "a stone does not move"
+            );
+            assert_ne!(out.pose.glow, breath_in.pose.glow, "it glows");
+        } else {
+            assert_ne!(out.pose.rows(), breath_in.pose.rows(), "{}", mascot.name());
+            assert_eq!((out.pose.glow, breath_in.pose.glow), (0, 0));
+        }
+    }
+}
+
+#[test]
+fn falling_asleep_keeps_every_hold_exact() {
+    for mascot in Mascot::ALL {
+        for seed in SEEDS {
+            let from = asleep_from(Duration::ZERO);
+            let mut visited = Vec::new();
+            let mut at = from - MOTION_BAR * 2;
+            while at < from + MOTION_BAR * 4 {
+                let motion = mascot_motion(mascot, seed, at);
+                assert!(motion.holds > Duration::ZERO);
+                visited.push((at, motion.pose));
+                at += motion.holds;
+            }
+            for pair in visited.windows(2) {
+                let ((at, pose), (next_at, next)) = (pair[0], pair[1]);
+                assert_ne!(
+                    painted(&pose),
+                    painted(&next),
+                    "{} seed {seed}: woke at {next_at:?} to the same",
+                    mascot.name()
+                );
+                assert_eq!(
+                    mascot_motion(mascot, seed, next_at - ms(1)).pose,
+                    pose,
+                    "{} seed {seed}: the pose from {at:?} changed early",
+                    mascot.name()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sleeping_mascot_draws_a_frame_every_couple_of_seconds() {
+    // What an idle terminal costs once the mascot has dropped off: under a
+    // frame a second, where its waking schedule draws several.
+    let from = asleep_from(Duration::ZERO) + MOTION_BAR;
+    let minute = Duration::from_secs(60);
+    for mascot in Mascot::ALL {
+        let mut frames = 0;
+        let mut at = from;
+        while at < from + minute {
+            at += mascot_motion(mascot, 0, at).holds;
+            frames += 1;
+        }
+        assert!(
+            frames <= 32,
+            "{}: {frames} frames a minute asleep",
+            mascot.name()
+        );
+        let awake = walk(mascot, 0, MOTION_BAR, minute).len();
+        assert!(awake > frames * 2, "{}: {awake} awake", mascot.name());
+    }
+}
+
+#[test]
+fn touching_the_composer_keeps_it_awake_three_minutes_more() {
+    for mascot in Mascot::ALL {
+        for seed in SEEDS {
+            let stirred = MOTION_BAR * 10 + ms(700);
+            let attention = MascotAttention {
+                stirred: Some(stirred),
+                ..MascotAttention::default()
+            };
+            let at = |at: Duration| mascot_motion_attended(mascot, seed, at, attention);
+            // Where a mascot nobody touched would be asleep, it plays its
+            // schedule…
+            let unroused = asleep_from(Duration::ZERO) + ms(1_000);
+            assert_eq!(at(unroused), kept_awake(mascot, seed, unroused));
+            // …and drops off three minutes after the touch instead.
+            let from = asleep_from(stirred);
+            assert!(
+                from >= stirred + MOTION_SLEEP_AFTER
+                    && from < stirred + MOTION_SLEEP_AFTER + MOTION_BAR
+            );
+            assert_eq!(at(from - ms(1)).pose, MascotPose::rest(mascot));
+            assert_eq!(at(from - ms(1)).holds, ms(1));
+            let [nod, out, _] = slumber(mascot, seed, asleep_from(Duration::ZERO));
+            assert_eq!(at(from).pose, nod.pose, "{}", mascot.name());
+            assert_eq!(at(from + nod.holds).pose, out.pose, "{}", mascot.name());
+        }
+    }
+}
+
+#[test]
+fn a_mascot_falls_asleep_once_its_patience_is_spent() {
+    // How long it stays awake untouched is three minutes unless the session
+    // says otherwise.
+    for mascot in Mascot::ALL {
+        let patient = |patience: Duration, at: Duration| {
+            let attention = MascotAttention {
+                patience: Some(patience),
+                ..MascotAttention::default()
+            };
+            mascot_motion_attended(mascot, 0, at, attention)
+        };
+        // Eight seconds: asleep from the bar that opens then.
+        let eight = Duration::from_secs(8);
+        let from = MOTION_BAR * 2;
+        assert_eq!(patient(eight, from - ms(1)).pose, MascotPose::rest(mascot));
+        assert_eq!(patient(eight, from - ms(1)).holds, ms(1));
+        let [nod, out, _] = slumber(mascot, 0, asleep_from(Duration::ZERO));
+        assert_eq!(patient(eight, from), nod, "{}", mascot.name());
+        assert_eq!(patient(eight, from + nod.holds), out, "{}", mascot.name());
+        // No end to it: awake for good.
+        let day = Duration::from_secs(24 * 60 * 60);
+        assert_eq!(patient(Duration::MAX, day), kept_awake(mascot, 0, day));
+    }
+}
+
+#[test]
+fn how_long_it_stays_awake_can_be_set_for_a_run() {
+    // `ALTER_ZERO_MASCOT_SLEEP_SECS`, read at the boundary: whole seconds,
+    // `0` for a mascot that never sleeps, anything else left to the default.
+    assert_eq!(mascot_patience(None), None);
+    assert_eq!(mascot_patience(Some("8")), Some(Duration::from_secs(8)));
+    assert_eq!(mascot_patience(Some(" 30 ")), Some(Duration::from_secs(30)));
+    assert_eq!(mascot_patience(Some("0")), Some(Duration::MAX));
+    for junk in ["", "soon", "-3", "1.5"] {
+        assert_eq!(mascot_patience(Some(junk)), None, "{junk:?}");
+    }
+}
+
+#[test]
+fn typing_wakes_a_sleeping_mascot_with_a_start() {
+    for mascot in Mascot::ALL {
+        for seed in SEEDS {
+            // Deep asleep — and then the user types.
+            let noticed = asleep_from(Duration::ZERO) + MOTION_BAR * 5 + ms(1_300);
+            let [_, out, breath_in] = slumber(mascot, seed, asleep_from(Duration::ZERO));
+            let asleep = noticing(mascot, seed, noticed - ms(1), noticed);
+            assert!(asleep.pose == out.pose || asleep.pose == breath_in.pose);
+            assert_eq!(asleep.holds, ms(1), "its breath is cut short");
+            // Its eyes fly open, and it is glad: the notice, from the top.
+            let end = noticed + length(mascot, mascot.notice());
+            let mut heard: Played = Vec::new();
+            let mut at = noticed;
+            while at < end {
+                let motion = noticing(mascot, seed, at, noticed);
+                heard.push((motion.pose, motion.holds));
+                at += motion.holds;
+            }
+            assert_eq!(
+                heard,
+                played(mascot, mascot.notice(), false),
+                "{}",
+                mascot.name()
+            );
+            // Then its schedule again from the next bar, wide awake…
+            let resume = resumes(mascot, noticed);
+            for (at, pose) in walk(mascot, seed, resume, MOTION_BAR * 3) {
+                assert_eq!(noticing(mascot, seed, at, noticed).pose, pose, "{at:?}");
+            }
+            // …until it has been left alone three minutes more.
+            let again = asleep_from(resume);
+            assert_eq!(again, resume + MOTION_SLEEP_AFTER, "a bar boundary already");
+            assert_eq!(
+                noticing(mascot, seed, again - ms(1), noticed).pose,
+                MascotPose::rest(mascot)
+            );
+            assert_eq!(
+                noticing(mascot, seed, again + ms(700), noticed).pose,
+                out.pose,
+                "{}",
+                mascot.name()
+            );
         }
     }
 }
@@ -3265,10 +3899,7 @@ fn the_mascot_notices_the_user_start_typing() {
     type_str(&mut app, "h");
     app.set_pulse(typed);
     let motion = app.banner_motion().expect("in motion");
-    assert_eq!(
-        motion,
-        mascot_motion_noticing(Mascot::Crest, 0, typed, typed)
-    );
+    assert_eq!(motion, noticing(Mascot::Crest, 0, typed, typed));
     assert_eq!(
         motion.pose,
         Mascot::Crest.stills(Gesture::Widen)[0].pose,
@@ -3287,12 +3918,7 @@ fn it_notices_as_typing_begins_not_at_every_key() {
     app.set_pulse(typed + ms(200));
     assert_eq!(
         app.banner_motion(),
-        Some(mascot_motion_noticing(
-            Mascot::Crest,
-            0,
-            typed + ms(200),
-            typed
-        ))
+        Some(noticing(Mascot::Crest, 0, typed + ms(200), typed))
     );
     // Typing on long after: its schedule, as ever.
     let later = MOTION_BAR * 9 + ms(300);
@@ -3317,7 +3943,7 @@ fn it_notices_again_when_typing_starts_over() {
     app.set_pulse(MOTION_BAR * 2 + ms(200));
     assert_eq!(
         app.banner_motion(),
-        Some(mascot_motion_noticing(
+        Some(noticing(
             Mascot::Crest,
             0,
             MOTION_BAR * 2 + ms(200),
@@ -3332,7 +3958,7 @@ fn it_notices_again_when_typing_starts_over() {
     app.set_pulse(again);
     assert_eq!(
         app.banner_motion(),
-        Some(mascot_motion_noticing(Mascot::Crest, 0, again, again))
+        Some(noticing(Mascot::Crest, 0, again, again))
     );
 }
 
@@ -3369,6 +3995,124 @@ fn choosing_a_mascot_greets_with_it() {
         app.banner_motion().expect("in motion").pose,
         Mascot::Bloom.stills(Gesture::Glint(Side::Left))[0].pose,
         "the new mascot says hello"
+    );
+}
+
+#[test]
+fn the_banner_falls_asleep_when_nobody_types() {
+    let mut app = App::new();
+    app.set_pulse(Duration::ZERO);
+    let later = MOTION_SLEEP_AFTER + MOTION_BAR * 2;
+    app.set_pulse(later);
+    let motion = app.banner_motion().expect("in motion");
+    assert_eq!(motion, mascot_motion(Mascot::Crest, 0, later));
+    assert_eq!(holes(&motion.pose.rows()), 0, "its eyes are shut");
+}
+
+#[test]
+fn a_keystroke_wakes_the_sleeping_banner() {
+    let mut app = App::new();
+    app.set_pulse(Duration::ZERO);
+    // A draft begun early, then left: the mascot noticed then, and has
+    // long since dropped off.
+    type_str(&mut app, "draft");
+    app.set_pulse(ms(1_000));
+    let later = MOTION_SLEEP_AFTER + MOTION_BAR * 3;
+    app.set_pulse(later);
+    assert_eq!(
+        holes(&app.banner_motion().expect("in motion").pose.rows()),
+        0,
+        "asleep over the draft"
+    );
+    // One more character — into a composer that already held text.
+    type_str(&mut app, "!");
+    app.set_pulse(later + ms(16));
+    assert_eq!(
+        app.banner_motion().expect("in motion").pose,
+        Mascot::Crest.stills(Gesture::Widen)[0].pose,
+        "it starts awake"
+    );
+}
+
+#[test]
+fn moving_the_caret_wakes_it_too() {
+    let mut app = App::new();
+    app.set_pulse(Duration::ZERO);
+    type_str(&mut app, "draft");
+    app.set_pulse(ms(1_000));
+    let later = MOTION_SLEEP_AFTER + MOTION_BAR * 3;
+    app.set_pulse(later);
+    app.on_key(key(KeyCode::Left));
+    app.set_pulse(later + ms(16));
+    assert_eq!(
+        app.banner_motion().expect("in motion").pose,
+        Mascot::Crest.stills(Gesture::Widen)[0].pose
+    );
+}
+
+#[test]
+fn typing_on_keeps_the_banner_awake() {
+    let mut app = App::new();
+    app.set_pulse(Duration::ZERO);
+    // Three keys a minute apart, the last two minutes in: it noticed the
+    // first, and the others only kept it company.
+    let minute = Duration::from_secs(60);
+    for n in 0..3 {
+        type_str(&mut app, "x");
+        app.set_pulse(minute * n + ms(500));
+    }
+    // Past the bedtime of a mascot left alone since that first key — and
+    // not a key since, so nothing has woken it: it never dropped off.
+    let at = minute * 3 + MOTION_BAR * 5;
+    assert!(
+        at > asleep_from(MOTION_BAR),
+        "long past an untouched mascot's bedtime"
+    );
+    app.set_pulse(at);
+    assert_eq!(app.banner_motion(), Some(kept_awake(Mascot::Crest, 0, at)));
+    // Three minutes after the last key, it does.
+    let bedtime = asleep_from(minute * 2 + ms(500));
+    app.set_pulse(bedtime + MOTION_BAR);
+    assert_eq!(
+        holes(&app.banner_motion().expect("in motion").pose.rows()),
+        0,
+        "asleep at last"
+    );
+}
+
+#[test]
+fn the_sessions_patience_is_the_banners_and_the_previews() {
+    let mut app = App::new();
+    app.set_mascot_patience(Some(Duration::from_secs(8)));
+    app.set_pulse(Duration::ZERO);
+    app.set_pulse(MOTION_BAR * 3);
+    assert_eq!(
+        holes(&app.banner_motion().expect("in motion").pose.rows()),
+        0,
+        "asleep after eight seconds"
+    );
+    // The picker's preview keeps the same hours, on its own clock.
+    app.open_mascot_picker();
+    app.set_pulse(MOTION_BAR * 4);
+    app.set_pulse(MOTION_BAR * 7);
+    assert_eq!(
+        holes(&app.mascot_preview_motion().expect("previewing").pose.rows()),
+        0
+    );
+}
+
+#[test]
+fn a_key_that_leaves_the_composer_alone_does_not_wake_it() {
+    let mut app = App::new();
+    app.set_pulse(Duration::ZERO);
+    let later = MOTION_SLEEP_AFTER + MOTION_BAR * 3;
+    app.set_pulse(later);
+    // Up in an empty composer with no history to recall: nothing changes.
+    app.on_key(key(KeyCode::Up));
+    app.set_pulse(later + ms(16));
+    assert_eq!(
+        app.banner_motion(),
+        Some(mascot_motion(Mascot::Crest, 0, later + ms(16)))
     );
 }
 

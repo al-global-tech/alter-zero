@@ -3087,6 +3087,28 @@ pub(super) fn header_gradient_at(col: usize, total: usize) -> Color {
 /// ([`SHIMMER_MAX_BLEND`]), so the two lights on screen are one light.
 pub(super) const MASCOT_LIGHT_MAX_BLEND: f32 = SHIMMER_MAX_BLEND;
 
+/// The mascot's **rainbow** at `place` along it, 0 (one end) to 1 (the
+/// other): the active theme's own six hues in the order a rainbow has them —
+/// its error red, its warning amber, its success green, the banner
+/// gradient's two ends, and the thinking purple — mixed between neighbours.
+/// What a passing band of colour washes the mascot in
+/// (`MascotPose::hue`, `docs/mascot-motion.md`), so it follows `/theme` like
+/// everything else; under the `ansi` theme, whose colours the terminal owns,
+/// it steps through the terminal's own six instead of mixing.
+pub(super) fn mascot_prism_color(place: f32) -> Color {
+    let stops = [
+        error_color(),
+        status_retry_color(),
+        tool_ok_color(),
+        header_gradient_start(),
+        header_gradient_end(),
+        status_thinking_color(),
+    ];
+    let along = place.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let from = (along.floor() as usize).min(stops.len() - 2);
+    lerp_color(stops[from], stops[from + 1], along - from as f32)
+}
+
 /// The narrow badge's version, the hint's keys and a notice card's title —
 /// the cyan accent, so they pop.
 pub(super) fn header_accent_color() -> Color {

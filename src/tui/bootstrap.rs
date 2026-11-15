@@ -359,6 +359,14 @@ impl<'t> Session<'t> {
         // side by side do not move in step. The greeting is the same on
         // every seed.
         app.seed_mascot_motion(u64::from_le_bytes(super::host::random_bytes::<8>()));
+        // Left alone long enough it falls asleep; `ALTER_ZERO_MASCOT_SLEEP_SECS`
+        // says how long that is for this run (`0`: never), which the smoke
+        // suite shortens so a phase can watch it drop off and wake.
+        app.set_mascot_patience(alter_zero::app::mascot_patience(
+            std::env::var("ALTER_ZERO_MASCOT_SLEEP_SECS")
+                .ok()
+                .as_deref(),
+        ));
         let settings = config::apply_setting_overrides(settings);
 
         // The MCP servers (docs/mcp.md): the config files parsed and merged

@@ -31,9 +31,11 @@ column across the art block's width.
 `art()` is the mascot **at rest** — what is committed to scrollback, what
 the transcript and `/export` show. Until the conversation starts, the
 banner's mascot also **moves**: it greets at launch, then every few seconds
-does something else — hops, dances, peeks out, waves, taps its feet, winks,
-squints, dozes off, makes the move its description names or one of the
-tricks only its body can — and when you start typing, it notices you. The
+does something else — hops, dances, twirls, peeks out, waves, taps its feet,
+winks, squints, dozes off, makes the move its description names or one of
+the tricks only its body can, a ripple of light or a rainbow in the theme's
+hues crossing it now and then — and when you start typing, it notices you.
+Left alone for three minutes it falls asleep, and a key wakes it. The
 stills, the acts, the schedule and where they are painted are
 `docs/mascot-motion.md`.
 

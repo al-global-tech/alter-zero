@@ -14,31 +14,43 @@ use crate::app::{Mascot, MascotPose};
 /// cyan → blue wash (docs/header.md) — `total` is the art block's width, so
 /// the wash is uniform down the block and a short row simply stops earlier.
 pub(super) fn gradient_spans(text: &str, total: usize) -> Vec<Span<'static>> {
-    lit_gradient_spans(text, total, |_| 0.0)
+    lit_gradient_spans(text, total, |_, on_gradient| on_gradient)
 }
 
-/// [`gradient_spans`] under a light: the cell starting at display column
-/// `col` is lifted off the gradient toward the brightest ink
-/// ([`shimmer_highlight`]) by `light(col)` — 0 leaves it exactly on the
-/// gradient, 1 is the light's full strength ([`MASCOT_LIGHT_MAX_BLEND`]).
-/// The mascot's glint and its glow, whose shape is `MascotPose::light`
-/// (`docs/mascot-motion.md`).
+/// What `pose` makes of the glyph at display column `col` of art row `row`,
+/// which rests in `on_gradient` (`docs/mascot-motion.md`). A passing
+/// **rainbow band** washes it in the theme's hues ([`mascot_prism_color`]),
+/// as strongly as `MascotPose::hue` says; then the pose's **light** — its
+/// glint, its glow, its ripple — lifts it toward the brightest ink
+/// ([`shimmer_highlight`]) by `MascotPose::light`: 0 leaves it where it was,
+/// 1 is the light's full strength ([`MASCOT_LIGHT_MAX_BLEND`]).
+fn posed_colour(pose: &MascotPose, col: usize, row: usize, on_gradient: Color) -> Color {
+    let tinted = match pose.hue(col, row) {
+        Some((place, strength)) => blend_color(mascot_prism_color(place), on_gradient, strength),
+        None => on_gradient,
+    };
+    let light = pose.light(col, row);
+    if light > 0.0 {
+        blend_color(shimmer_highlight(), tinted, light * MASCOT_LIGHT_MAX_BLEND)
+    } else {
+        tinted
+    }
+}
+
+/// [`gradient_spans`] recoloured: the cell starting at display column `col`
+/// wears `colour(col, on the gradient there)` — the gradient itself for a
+/// cell nothing touches. The mascot's light and its rainbow
+/// ([`posed_colour`]).
 fn lit_gradient_spans(
     text: &str,
     total: usize,
-    light: impl Fn(usize) -> f32,
+    colour: impl Fn(usize, Color) -> Color,
 ) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut col = 0usize;
     let mut run: Option<(Color, String)> = None;
     for g in text.graphemes(true) {
-        let base = header_gradient_at(col, total);
-        let strength = light(col);
-        let color = if strength > 0.0 {
-            blend_color(shimmer_highlight(), base, strength * MASCOT_LIGHT_MAX_BLEND)
-        } else {
-            base
-        };
+        let color = colour(col, header_gradient_at(col, total));
         match &mut run {
             Some((c, s)) if *c == color => s.push_str(g),
             _ => {
@@ -399,7 +411,9 @@ pub(super) fn banner_lines(
         let mut spans: Vec<Span<'static>> = Vec::new();
         let art_cols = art.get(i).map_or(0, |row| cols(row));
         if let Some(row) = art.get(i) {
-            spans.extend(lit_gradient_spans(row, art_w, |col| pose.light(col, i)));
+            spans.extend(lit_gradient_spans(row, art_w, |col, on_gradient| {
+                posed_colour(pose, col, i, on_gradient)
+            }));
         }
         if let Some(meta_row) = i.checked_sub(offset).and_then(|k| meta.get(k)) {
             spans.push(Span::raw(

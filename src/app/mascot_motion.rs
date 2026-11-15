@@ -8,7 +8,9 @@
 //! holds — no state advances, so the boundary can sleep for exactly that
 //! hold (an idle banner costs one frame per pose change, nothing between
 //! acts) and the `/mascot` picker can run a second clock through the same
-//! function for its preview.
+//! function for its preview. [`mascot_motion_attended`] is that timeline
+//! for a mascot with the user at the keyboard: it notices typing begin, and
+//! left alone long enough it falls asleep until a key wakes it.
 //!
 //! A pose is drawn **in the resting art's place**: every still keeps the art
 //! block's shape (the rest's row count, never wider than its widest row,
@@ -52,6 +54,12 @@ pub const MOTION_BAR: Duration = Duration::from_millis(BAR_MS);
 /// to the launch.
 pub const MOTION_GREETING_DELAY: Duration = Duration::from_millis(GREETING_MS);
 
+/// How long a mascot stays awake with nobody rousing it — launching, typing
+/// and moving the caret all do. Then it nods off at the next bar and sleeps,
+/// a slow breath at a time, until the composer is touched again
+/// ([`mascot_motion_attended`]).
+pub const MOTION_SLEEP_AFTER: Duration = Duration::from_millis(SLEEP_AFTER_MS);
+
 /// The earliest an ordinary bar's act starts, measured from the bar's start.
 pub const MOTION_ACT_EARLIEST: Duration = Duration::from_millis(ACT_EARLIEST_MS);
 
@@ -68,6 +76,27 @@ const GLINT_HALF_WIDTH: f32 = 2.0;
 /// How long each still of a glint holds, in milliseconds — one column a
 /// still, so the band crosses the nine-column block in about half a second.
 const GLINT_STEP_MS: u64 = 40;
+
+/// How far either side of a ripple's ring its light reaches, in columns:
+/// full on the ring, half as much a column off it, not at all two off.
+const RIPPLE_HALF_WIDTH: f32 = 2.0;
+
+/// How long each still of a ripple holds, in milliseconds — the ring a
+/// column further out a still, at the block's edge in a third of a second.
+const RIPPLE_STEP_MS: u64 = 55;
+
+/// How far either side of its centre a rainbow band colours a glyph, in
+/// columns: nine columns across in all, so that centred on the block the
+/// whole mascot wears it, one end of the spectrum to the other.
+const PRISM_HALF_WIDTH: f32 = 4.5;
+
+/// How far in from the band's edge its colour comes up to full, in columns:
+/// whole across the band, half on its outermost column.
+const PRISM_FADE: f32 = 1.0;
+
+/// How long each still of a rainbow band holds, in milliseconds — one
+/// column a still, the glint's pace.
+const PRISM_STEP_MS: u64 = 40;
 
 /// Which way a sided gesture goes, as the screen has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +178,9 @@ pub enum Gesture {
     /// A dance: it dips half a cell to this side, stands, dips to the other,
     /// and again.
     Dance(Side),
+    /// The whole mascot turns about on the spot: narrower, edge-on, and
+    /// round to face front again. The gem has none: its flourish is that.
+    Twirl,
     /// A hello: the crest and the sprout wave the arm on this side, the
     /// bloom flaps both, the skitterer raises its claws.
     Wave(Side),
@@ -162,6 +194,12 @@ pub enum Gesture {
     Tap(Side),
     /// The whole mascot swells with light and fades: colour only.
     Glow,
+    /// A ring of light spreads from the mascot's middle to its edges:
+    /// colour only.
+    Ripple,
+    /// A slanted band of every hue the theme has crosses the resting art,
+    /// entering from this side — a rainbow: colour only.
+    Prism(Side),
     /// A slanted band of light crosses the resting art, entering from this
     /// side: colour only.
     Glint(Side),
@@ -169,7 +207,7 @@ pub enum Gesture {
 
 impl Gesture {
     /// Every gesture, each sided one both ways.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 39] = [
         Self::Blink,
         Self::Wink(Side::Left),
         Self::Wink(Side::Right),
@@ -196,6 +234,7 @@ impl Gesture {
         Self::Peek(Side::Right),
         Self::Dance(Side::Left),
         Self::Dance(Side::Right),
+        Self::Twirl,
         Self::Wave(Side::Left),
         Self::Wave(Side::Right),
         Self::Cheer,
@@ -203,6 +242,9 @@ impl Gesture {
         Self::Tap(Side::Left),
         Self::Tap(Side::Right),
         Self::Glow,
+        Self::Ripple,
+        Self::Prism(Side::Left),
+        Self::Prism(Side::Right),
         Self::Glint(Side::Left),
         Self::Glint(Side::Right),
     ];
@@ -224,6 +266,7 @@ impl Gesture {
             Self::Dance(side) => Self::Dance(side.other()),
             Self::Wave(side) => Self::Wave(side.other()),
             Self::Tap(side) => Self::Tap(side.other()),
+            Self::Prism(side) => Self::Prism(side.other()),
             Self::Glint(side) => Self::Glint(side.other()),
             other => other,
         }
@@ -286,6 +329,13 @@ pub struct MascotPose {
     /// How strongly the whole mascot glows, in percent: 0 not at all, 100
     /// the light's full strength.
     pub glow: u8,
+    /// The radius of a ring of light spreading from the block's middle, in
+    /// columns; `None` when no ripple is on the mascot.
+    pub ripple: Option<u8>,
+    /// The centre of a passing rainbow band, in display columns across the
+    /// art block (off either edge while it enters or leaves); `None` when
+    /// none is on the mascot. It is colour, not light: [`hue`](Self::hue).
+    pub prism: Option<i8>,
 }
 
 impl MascotPose {
@@ -304,6 +354,8 @@ impl MascotPose {
             eyes,
             glint: None,
             glow: 0,
+            ripple: None,
+            prism: None,
         }
     }
 
@@ -340,34 +392,88 @@ impl MascotPose {
     /// cells wide on a row that **leans a column a row**, like a `/`:
     /// further right above the block's middle row, further left below it.
     /// That lean is what makes it read as light glancing off the mascot
-    /// rather than a bar wiping across it.
+    /// rather than a bar wiping across it. A **ripple** is a ring about the
+    /// block's middle, as round on screen as cells allow — a row counts for
+    /// two columns, a cell being twice as tall as it is wide. Where more
+    /// than one falls, the strongest shows.
     #[must_use]
     pub fn light(&self, col: usize, row: usize) -> f32 {
-        // An eye is ink in every state, so the body's own glyphs say where
-        // the ink is.
-        let inked = self
-            .art
-            .get(row)
-            .and_then(|glyphs| glyphs.chars().nth(col))
-            .is_some_and(|glyph| glyph != ' ');
-        if !inked {
+        if !self.inked(col, row) {
             return 0.0;
         }
-        let glow = f32::from(self.glow) / 100.0;
-        let Some(centre) = self.glint else {
-            return glow;
-        };
-        let lean = row as f32 - self.art.len().saturating_sub(1) as f32 / 2.0;
-        let distance = (col as f32 + lean - f32::from(centre)).abs();
-        glow.max(1.0 - distance / GLINT_HALF_WIDTH)
+        let mut light = f32::from(self.glow) / 100.0;
+        if let Some(centre) = self.glint {
+            let distance = (col as f32 + self.lean(row) - f32::from(centre)).abs();
+            light = light.max(1.0 - distance / GLINT_HALF_WIDTH);
+        }
+        if let Some(radius) = self.ripple {
+            let across = col as f32 - self.mascot.art_width().saturating_sub(1) as f32 / 2.0;
+            let down = self.lean(row) * 2.0;
+            // Whole columns from the middle, so the ring's strength comes in
+            // the glint's own steps: full, half, none.
+            let ring = (across * across + down * down).sqrt().round();
+            light = light.max(1.0 - (ring - f32::from(radius)).abs() / RIPPLE_HALF_WIDTH);
+        }
+        light
+    }
+
+    /// The hue a passing rainbow band gives the glyph at display column
+    /// `col` of art row `row`: where along the spectrum it is, 0 (one end)
+    /// to 1 (the other), and how strongly it shows, 0 to 1 — `None` for a
+    /// glyph the band is not on, for a blank cell, and with no band on the
+    /// mascot. Which colours the spectrum runs through is the renderer's
+    /// (`ui::header`): the active theme's own hues.
+    ///
+    /// The band leans like the glint, runs the whole spectrum from its left
+    /// edge to its right, and is whole across its width but for its
+    /// outermost column, which shows at half strength.
+    #[must_use]
+    pub fn hue(&self, col: usize, row: usize) -> Option<(f32, f32)> {
+        let centre = self.prism?;
+        if !self.inked(col, row) {
+            return None;
+        }
+        let offset = col as f32 + self.lean(row) - f32::from(centre);
+        if offset.abs() >= PRISM_HALF_WIDTH {
+            return None;
+        }
+        let place = (offset + PRISM_HALF_WIDTH) / (2.0 * PRISM_HALF_WIDTH);
+        let strength = ((PRISM_HALF_WIDTH - offset.abs()) / PRISM_FADE).min(1.0);
+        Some((place, strength))
+    }
+
+    /// Whether the body holds ink at display column `col` of art row `row`.
+    /// An eye is ink in every state, so the body's own glyphs say.
+    fn inked(&self, col: usize, row: usize) -> bool {
+        self.art
+            .get(row)
+            .and_then(|glyphs| glyphs.chars().nth(col))
+            .is_some_and(|glyph| glyph != ' ')
+    }
+
+    /// How many rows below the block's middle row `row` is — negative above
+    /// it: what a leaning band is shifted by, a column a row.
+    fn lean(&self, row: usize) -> f32 {
+        row as f32 - self.art.len().saturating_sub(1) as f32 / 2.0
+    }
+
+    /// Whether any glyph of the art satisfies `shows`, asked by display
+    /// column and art row.
+    fn any_glyph(&self, shows: impl Fn(usize, usize) -> bool) -> bool {
+        self.art
+            .iter()
+            .enumerate()
+            .any(|(row, glyphs)| (0..glyphs.chars().count()).any(|col| shows(col, row)))
     }
 
     /// Whether the pose's light falls on any glyph of the art at all.
     fn is_lit(&self) -> bool {
-        self.art
-            .iter()
-            .enumerate()
-            .any(|(row, glyphs)| (0..glyphs.chars().count()).any(|col| self.light(col, row) > 0.0))
+        self.any_glyph(|col, row| self.light(col, row) > 0.0)
+    }
+
+    /// Whether a rainbow band colours any glyph of the art at all.
+    fn is_tinted(&self) -> bool {
+        self.any_glyph(|col, row| self.hue(col, row).is_some())
     }
 }
 
@@ -444,6 +550,23 @@ const DANCE_BEAT_MS: u64 = 70;
 /// A foot tapped, and the beat between two taps.
 const TAP_MS: u64 = 110;
 const TAP_BEAT_MS: u64 = 80;
+/// A twirl: three-quarters on, nearly side-on, and edge-on — the pace the
+/// gem spins at.
+const TURN_MS: u64 = 90;
+const SIDE_ON_MS: u64 = 80;
+const EDGE_ON_MS: u64 = 70;
+
+// --- Sleep. ---
+
+/// How long a mascot nobody has roused stays awake, in milliseconds — see
+/// [`MOTION_SLEEP_AFTER`].
+const SLEEP_AFTER_MS: u64 = 180_000;
+/// A sleeping mascot's breath: out, sagged, and in, risen — four seconds a
+/// breath, so an idle banner draws a frame every couple of seconds.
+const BREATH_OUT_MS: u64 = 2_400;
+const BREATH_IN_MS: u64 = 1_600;
+/// How strongly a sleeping gem glows on its breath in, in percent.
+const SLEEP_GLOW: u8 = 20;
 
 // --- The bodies. Each mascot's resting rows come from the catalog
 // (`Mascot::art`), so a frame can only ever differ from rest in the rows it
@@ -547,6 +670,10 @@ const CREST_BODY: Body = Body {
     leant: Some([CREST_LEANT_LEFT, CREST_LEANT_RIGHT]),
     peeking: Some([CREST_PEEKING_LEFT, CREST_PEEKING_RIGHT]),
     dipped: Some([CREST_DIPPED_LEFT, CREST_DIPPED_RIGHT]),
+    turned: Some([
+        &["  ▙▟▄▙▟", " ▝▜▟█▙▛▘", "  ▝▝ ▘▘"],
+        &["   ▟▄▙", "   ▚█▞", "   ▝ ▘"],
+    ]),
     foot_up: Some([
         &[CREST[0], CREST[1], "   ▘ ▝▝"],
         &[CREST[0], CREST[1], "  ▘▘ ▝"],
@@ -561,11 +688,13 @@ pub(super) const CREST_DUCK: Trick = Trick::both(&[
     (CREST_RUFFLED, 60),
 ]);
 
+/// The head, a little swollen.
+const BLOOM_SWELLING: Art = &["▗▄█████▄▖", BLOOM[1], BLOOM[2]];
 /// The head swells to the block's full width and eases back.
 const BLOOM_SWELL: &[Frame] = &[
-    (&["▗▄█████▄▖", BLOOM[1], BLOOM[2]], 80),
+    (BLOOM_SWELLING, 80),
     (&["▄███████▄", BLOOM[1], BLOOM[2]], 220),
-    (&["▗▄█████▄▖", BLOOM[1], BLOOM[2]], 80),
+    (BLOOM_SWELLING, 80),
 ];
 /// The crown of the head, half a cell to one side.
 const BLOOM_TILT_LEFT: Art = &[" ▟████▙▄", BLOOM[1], BLOOM[2]];
@@ -618,6 +747,10 @@ const BLOOM_PATTER: &[Frame] = &[
 /// has no room to lean.
 const BLOOM_BODY: Body = Body {
     low_shut: Some(&["  ▄▄▄▄▄", "▄███████▄", " ▜▜▀▀▀▛▛"]),
+    turned: Some([
+        &["  ▟███▙", " ▝█▟█▙█▘", "  ▘▘ ▝▝"],
+        &["   ▟█▙", "   ▙█▟", "   ▝ ▘"],
+    ]),
     foot_up: Some([
         &[BLOOM[0], BLOOM[1], "  ▝   ▘▘"],
         &[BLOOM[0], BLOOM[1], " ▝▝   ▘"],
@@ -719,6 +852,10 @@ const SPROUT_BODY: Body = Body {
         &["   ▐▌", "▄▛███▛█▄", " ▜▜▀▀▛▛"],
         &["    ▐▌", " ▄█▜███▜▄", "  ▜▜▀▀▛▛"],
     ]),
+    turned: Some([
+        &["    █", " ▗▟▜█▛▙▖", "  ▐▜▀▛▌"],
+        &["    █", "   ▞█▚", "   ▐▀▌"],
+    ]),
     ..Body::NONE
 };
 /// A leaf open at the stem's tip, to one side.
@@ -795,6 +932,10 @@ const TWIN_PATTER: &[Frame] = &[
 ];
 const TWIN_BODY: Body = Body {
     low_shut: Some(&[" ▄▄   ▄▄", "▗███████▖", " ▝▛▛▀▜▜▘"]),
+    turned: Some([
+        &["  █▙▄▟█", " ▝▜▟█▙▛▘", "  ▝▝ ▘▘"],
+        &["   ▙▄▟", "   ▚█▞", "   ▝ ▘"],
+    ]),
     leant: Some([
         &["▐█▙▄▄▟█▌", "▀▙▟██▙▟▀", " ▝▝  ▘▘"],
         &[" ▐█▙▄▄▟█▌", " ▀▙▟██▙▟▀", "  ▝▝  ▘▘"],
@@ -830,6 +971,8 @@ pub(super) const TWIN_EAR_SWAY: Trick = Trick {
     left: &[(TWIN_EARS_LEFT, 170), (TWIN, 80), (TWIN_EARS_RIGHT, 170)],
     right: &[(TWIN_EARS_RIGHT, 170), (TWIN, 80), (TWIN_EARS_LEFT, 170)],
 };
+/// Both ears half folded: what the twin sleeps in.
+const TWIN_EARS_HALF: Art = &[" █▄▄▄▄▄█", TWIN[1], TWIN[2]];
 /// Both ears flat, and pricked up straight.
 const TWIN_EARS_FLAT: Art = &[" ▄▄▄▄▄▄▄", TWIN[1], TWIN[2]];
 const TWIN_EARS_PRICKED: Art = &[" ▟▙▄▄▄▟▙", TWIN[1], TWIN[2]];
@@ -878,9 +1021,15 @@ const SKITER_CHEER: &[Frame] = &[
     (SKITER_CLAWS_UP, 160),
 ];
 /// Its legs are its signature, so it has no feet to tap.
+/// Sunk onto its legs with its eyes shut: a bounce's low, and its sleep.
+const SKITER_LOW_SHUT: Art = &[" ▗▄▄▄▄▄▖", "▐███████▌", " ▞▛▜▀▛▜▚"];
 const SKITER_BODY: Body = Body {
-    low_shut: Some(&[" ▗▄▄▄▄▄▖", "▐███████▌", " ▞▛▜▀▛▜▚"]),
+    low_shut: Some(SKITER_LOW_SHUT),
     leant: Some([SKITER_LEFT, SKITER_RIGHT]),
+    turned: Some([
+        &[" ▗▟▜█▛▙▖", " ▝▜███▛▘", " ▝▝▝ ▘▘▘"],
+        &["   ▞█▚", "   ▜█▛", "   ▝ ▘"],
+    ]),
     peeking: Some([
         &["▄▛███▛█▄", "▀██████▀", "▝▝ ▘▝ ▘▘"],
         &[" ▄█▜███▜▄", " ▀██████▀", " ▝▝ ▘▝ ▘▘"],
@@ -959,14 +1108,14 @@ const GEM_TURN: &[Frame] = &[
 /// sight from the moment it thins.
 const GEM_NARROW: Art = &["  ▗▟█▙▖", " ▝▜█▄█▛▘", GEM[2]];
 const GEM_THIN: Art = &["   ▗█▖", "   ▜█▛", "    ▀"];
-const GEM_EDGE: Art = &["    █", "    █", "    ▀"];
+const GEM_EDGE: Art = EDGE_ON;
 /// Its flourish — it spins: round to edge-on and back the way it went.
 const GEM_SPIN: &[Frame] = &[
-    (GEM_NARROW, 90),
-    (GEM_THIN, 80),
-    (GEM_EDGE, 70),
-    (GEM_THIN, 80),
-    (GEM_NARROW, 90),
+    (GEM_NARROW, TURN_MS),
+    (GEM_THIN, SIDE_ON_MS),
+    (GEM_EDGE, EDGE_ON_MS),
+    (GEM_THIN, SIDE_ON_MS),
+    (GEM_NARROW, TURN_MS),
 ];
 const GEM_LOW: Art = &["   ▗▄▖", "▗▄██▀██▄▖", "  ▀▜█▛▀"];
 /// A gem does not hop; it hangs in the air, dips, and dips again.
@@ -975,7 +1124,8 @@ const GEM_FLOAT: &[Frame] = &[(GEM_LOW, 280), (GEM, 240), (GEM_LOW, 280)];
 const GEM_LEANT_LEFT: Art = &[" ▗▄██▄▖", "▀▜█▙▟█▛▀", "   ▀▀"];
 const GEM_LEANT_RIGHT: Art = &["  ▗▄██▄▖", " ▀▜█▙▟█▛▀", "    ▀▀"];
 /// The gem has no eyes to shut or look with and no feet: it rocks and
-/// dances, but does not bounce, peek or tap.
+/// dances, but does not bounce, peek or tap — and its flourish is its spin,
+/// so it has no second twirl.
 const GEM_BODY: Body = Body {
     leant: Some([GEM_LEANT_LEFT, GEM_LEANT_RIGHT]),
     dipped: Some([
@@ -1119,6 +1269,11 @@ struct Body {
     dipped: Option<[Art; 2]>,
     /// The outer foot on the left lifted, and on the right: a tap.
     foot_up: Option<[Art; 2]>,
+    /// Turning about on the spot: three-quarters on — narrower, its eyes
+    /// closer together — and nearly side-on. Not a shift but a squeeze
+    /// toward its middle, its top and its feet where they stand; edge-on
+    /// every mascot is the same sliver ([`EDGE_ON`]).
+    turned: Option<[Art; 2]>,
 }
 
 impl Body {
@@ -1129,8 +1284,13 @@ impl Body {
         peeking: None,
         dipped: None,
         foot_up: None,
+        turned: None,
     };
 }
+
+/// Any mascot edge-on: one cell wide, top to toe — there is nothing of it
+/// left to tell it by.
+const EDGE_ON: Art = &["    █", "    █", "    ▀"];
 
 /// A move only one body makes, frame by frame: as written, and the same
 /// move the other way round — for a move with no side, the same frames.
@@ -1193,6 +1353,61 @@ impl Mascot {
         }
     }
 
+    /// How this mascot sleeps: the still it nods off through, and the two it
+    /// breathes between — out, sagged, then in, risen. The crest's frill
+    /// sinks and rises with its breath, the bloom's head swells, the
+    /// sprout's leaf droops, the twin's ears half fold, the skitterer sinks
+    /// onto its legs; a gem has no breath, and glows faintly instead. Its
+    /// eyes are shut in both.
+    fn slumber(self) -> [MascotPose; 3] {
+        use Eye::{Lid, Open, Shut};
+        let pose = |art: Art, eyes: Eye| MascotPose::drawn(self, art, eyes.both());
+        match self {
+            Self::Crest => [
+                pose(CREST_HALF, Lid),
+                pose(CREST_HALF, Shut),
+                pose(CREST, Shut),
+            ],
+            Self::Bloom => [
+                pose(BLOOM, Lid),
+                pose(BLOOM, Shut),
+                pose(BLOOM_SWELLING, Shut),
+            ],
+            // No lid to droop: its leaf sags first.
+            Self::Sprout => [
+                pose(SPROUT_LEAN_LEFT, Open),
+                pose(SPROUT_LEAN_LEFT, Shut),
+                pose(SPROUT, Shut),
+            ],
+            Self::Twin => [
+                pose(TWIN_EARS_HALF, Lid),
+                pose(TWIN_EARS_HALF, Shut),
+                pose(TWIN, Shut),
+            ],
+            // Its eyes shut where it stands, and then it sinks — the low
+            // art's eyes are drawn shut, half a cell from where they rest.
+            Self::Skiter => [
+                pose(SKITER, Shut),
+                pose(SKITER_LOW_SHUT, Open),
+                pose(SKITER, Shut),
+            ],
+            Self::Gem => [
+                pose(GEM, Lid),
+                pose(GEM, Shut),
+                MascotPose {
+                    glow: SLEEP_GLOW,
+                    ..pose(GEM, Shut)
+                },
+            ],
+        }
+    }
+
+    /// How long it takes to nod off, in milliseconds: a lid's droop, or —
+    /// with no lid — the sag.
+    const fn nod_ms(self) -> u64 {
+        if self.has_lids() { NOD_MS } else { SAG_MS }
+    }
+
     /// The stills of `gesture` as this mascot makes it, in order — none at
     /// all for a gesture its body has no way to make. A gesture starts from
     /// the resting art and the schedule returns to it after, so the stills
@@ -1201,6 +1416,8 @@ impl Mascot {
     pub fn stills(self, gesture: Gesture) -> Vec<Still> {
         match gesture {
             Gesture::Glint(side) => self.glint_stills(side),
+            Gesture::Prism(side) => self.prism_stills(side),
+            Gesture::Ripple => self.ripple_stills(),
             Gesture::Glow => self.light_stills(GLOW),
             // What a cut gem does is catch the light: its signature is that.
             Gesture::Signature if matches!(self, Self::Gem) => self.light_stills(FLASH),
@@ -1222,6 +1439,7 @@ impl Mascot {
             | Gesture::Wiggle(_)
             | Gesture::Peek(_)
             | Gesture::Dance(_)
+            | Gesture::Twirl
             | Gesture::Tap(_) => self.whole_body_stills(gesture),
             Gesture::Signature
             | Gesture::Flourish(_)
@@ -1294,8 +1512,8 @@ impl Mascot {
 
     /// The stills of a move of the whole body — one choreography for every
     /// mascot, drawn in each one's own [`Body`]: a happy hop's three bounces,
-    /// a wiggle's leans, a peek's look and lean, a dance's dips, a tap's
-    /// feet. Nothing for a move its art leaves no room for.
+    /// a wiggle's leans, a peek's look and lean, a dance's dips, a twirl's
+    /// turn, a tap's feet. Nothing for a move its art leaves no room for.
     fn whole_body_stills(self, gesture: Gesture) -> Vec<Still> {
         let body = self.body();
         let rest = self.art();
@@ -1345,6 +1563,16 @@ impl Mascot {
             }),
             Gesture::Tap(side) => body.foot_up.map_or_else(Vec::new, |pair| {
                 by_turns(sides(pair, side), TAP_MS, Some(TAP_BEAT_MS))
+            }),
+            // Round to edge-on and back the way it went.
+            Gesture::Twirl => body.turned.map_or_else(Vec::new, |[narrow, thin]| {
+                vec![
+                    (narrow, open, TURN_MS),
+                    (thin, open, SIDE_ON_MS),
+                    (EDGE_ON, open, EDGE_ON_MS),
+                    (thin, open, SIDE_ON_MS),
+                    (narrow, open, TURN_MS),
+                ]
             }),
             _ => Vec::new(),
         };
@@ -1468,22 +1696,63 @@ impl Mascot {
             glint: Some(centre),
             ..MascotPose::rest(self)
         };
-        // The band reaches a few columns past either edge of the block (its
+        self.sweep_stills(side, lit, MascotPose::is_lit, GLINT_STEP_MS)
+    }
+
+    /// A rainbow band's stills over the resting art: the glint's sweep, a
+    /// band of colour where that is one of light ([`MascotPose::hue`]) —
+    /// every position that tints a glyph, a column a still.
+    fn prism_stills(self, side: Side) -> Vec<Still> {
+        let tinted = |centre: i8| MascotPose {
+            prism: Some(centre),
+            ..MascotPose::rest(self)
+        };
+        self.sweep_stills(side, tinted, MascotPose::is_tinted, PRISM_STEP_MS)
+    }
+
+    /// The stills of a band crossing the block: `band(centre)` for every
+    /// centre at which it `shows`, a column a still held `ms` — entering
+    /// from `side`.
+    fn sweep_stills(
+        self,
+        side: Side,
+        band: impl Fn(i8) -> MascotPose,
+        shows: impl Fn(&MascotPose) -> bool,
+        ms: u64,
+    ) -> Vec<Still> {
+        // A band reaches a few columns past either edge of the block (its
         // half width, plus the lean); twice the block either way is clear of
         // it for any art this small.
         let width = i8::try_from(self.art_width()).unwrap_or(i8::MAX / 4);
         let mut stills: Vec<Still> = (-width..=width.saturating_mul(2))
-            .map(lit)
-            .filter(MascotPose::is_lit)
+            .map(band)
+            .filter(shows)
             .map(|pose| Still {
                 pose,
-                hold: Duration::from_millis(GLINT_STEP_MS),
+                hold: Duration::from_millis(ms),
             })
             .collect();
         if matches!(side, Side::Right) {
             stills.reverse();
         }
         stills
+    }
+
+    /// A ripple's stills over the resting art: the ring a column further
+    /// from the block's middle a still, from the middle itself until it has
+    /// passed the last glyph.
+    fn ripple_stills(self) -> Vec<Still> {
+        (0..=u8::MAX)
+            .map(|radius| MascotPose {
+                ripple: Some(radius),
+                ..MascotPose::rest(self)
+            })
+            .take_while(MascotPose::is_lit)
+            .map(|pose| Still {
+                pose,
+                hold: Duration::from_millis(RIPPLE_STEP_MS),
+            })
+            .collect()
     }
 
     /// The resting art glowing through `levels` — each a strength in percent
@@ -1551,7 +1820,17 @@ const TAP: Act = &[Beat::Do(Gesture::Tap(Side::Left))];
 const WIGGLE: Act = &[Beat::Do(Gesture::Wiggle(Side::Left))];
 const PEEK: Act = &[Beat::Do(Gesture::Peek(Side::Left))];
 const DANCE: Act = &[Beat::Do(Gesture::Dance(Side::Left))];
+/// Round it goes — and its eyes cross, and it blinks them straight.
+const TWIRL: Act = &[
+    Beat::Do(Gesture::Twirl),
+    Beat::Rest(160),
+    Beat::Do(Gesture::Cross),
+    Beat::Rest(220),
+    BLINK,
+];
 const GLOW_ACT: Act = &[Beat::Do(Gesture::Glow)];
+const RIPPLE: Act = &[Beat::Do(Gesture::Ripple)];
+const PRISM: Act = &[Beat::Do(Gesture::Prism(Side::Left))];
 const GLINT: Act = &[Beat::Do(Gesture::Glint(Side::Left))];
 
 /// Started awake, it blinks the sleep out of its eyes — twice. The **late**
@@ -1615,8 +1894,11 @@ const CREST_MOVES: &[Act] = &[
     WIGGLE,
     PEEK,
     DANCE,
+    TWIRL,
     &[Beat::Trick(&CREST_DUCK)],
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 const BLOOM_MOVES: &[Act] = &[
@@ -1631,7 +1913,10 @@ const BLOOM_MOVES: &[Act] = &[
     &[Beat::Trick(&BLOOM_SEESAW)],
     &[Beat::Trick(&BLOOM_SHY), Beat::Rest(200), BLINK],
     &[Beat::Trick(&BLOOM_FLUTTER)],
+    TWIRL,
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 const SPROUT_MOVES: &[Act] = &[
@@ -1644,7 +1929,10 @@ const SPROUT_MOVES: &[Act] = &[
     PATTER,
     WIGGLE,
     PEEK,
+    TWIRL,
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 const TWIN_MOVES: &[Act] = &[
@@ -1661,7 +1949,10 @@ const TWIN_MOVES: &[Act] = &[
     WIGGLE,
     PEEK,
     DANCE,
+    TWIRL,
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 const SKITER_MOVES: &[Act] = &[
@@ -1675,7 +1966,10 @@ const SKITER_MOVES: &[Act] = &[
     WAVE,
     PEEK,
     DANCE,
+    TWIRL,
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 const GEM_MOVES: &[Act] = &[
@@ -1690,6 +1984,8 @@ const GEM_MOVES: &[Act] = &[
     WIGGLE,
     DANCE,
     GLOW_ACT,
+    RIPPLE,
+    PRISM,
     GLINT,
 ];
 
@@ -1757,8 +2053,8 @@ impl Mascot {
     }
 
     /// What this mascot does the moment it notices the user — the moment an
-    /// empty composer takes its first character: eyes wide, then glad
-    /// ([`mascot_motion_noticing`]).
+    /// empty composer takes its first character, or a key wakes it: eyes
+    /// wide, then glad ([`mascot_motion_attended`]).
     pub(super) const fn notice(self) -> Act {
         match self {
             Self::Sprout => SPROUT_NOTICE,
@@ -1962,8 +2258,8 @@ fn bar_spans(mascot: Mascot, seed: u64, bar: u64) -> Vec<(u64, MascotPose)> {
 }
 
 /// Where `mascot`'s motion stands `elapsed` after its banner appeared, on
-/// the schedule `seed` names: the pose to draw and how long it holds
-/// (`docs/mascot-motion.md`).
+/// the schedule `seed` names, with nobody at the keyboard: the pose to draw
+/// and how long it holds (`docs/mascot-motion.md`).
 ///
 /// Time is cut into bars of [`MOTION_BAR`]. Bar 0 plays the greeting
 /// [`MOTION_GREETING_DELAY`] in; every later bar starts one act between
@@ -1974,11 +2270,187 @@ fn bar_spans(mascot: Mascot, seed: u64, bar: u64) -> Vec<(u64, MascotPose)> {
 /// at rest, and the hold of a closing rest runs on through the next bar's
 /// opening one — so hopping by [`MascotMotion::holds`] always lands on a
 /// pose that differs, and a resting mascot asks for nothing until its next
-/// act.
+/// act. Left alone for [`MOTION_SLEEP_AFTER`] it falls asleep
+/// ([`mascot_motion_attended`]).
 #[must_use]
 pub fn mascot_motion(mascot: Mascot, seed: u64, elapsed: Duration) -> MascotMotion {
+    mascot_motion_attended(mascot, seed, elapsed, MascotAttention::default())
+}
+
+/// What the banner's mascot knows of the user — each moment measured, like
+/// every time here, from the banner's first frame — and how long it will
+/// wait for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MascotAttention {
+    /// When it last **noticed** the user: the moment typing began, or the
+    /// moment a key woke it. It reacted then.
+    pub noticed: Option<Duration>,
+    /// When the user last touched the composer — typed, deleted, moved the
+    /// caret. It stays awake its [`patience`](Self::patience) past that.
+    pub stirred: Option<Duration>,
+    /// How long it stays awake untouched — [`MOTION_SLEEP_AFTER`] for
+    /// `None`; [`Duration::MAX`] is a mascot that never sleeps
+    /// ([`mascot_patience`]).
+    pub patience: Option<Duration>,
+}
+
+impl MascotAttention {
+    /// Its patience in milliseconds.
+    fn patience_ms(self) -> u64 {
+        self.patience.map_or(SLEEP_AFTER_MS, millis)
+    }
+}
+
+/// The patience a run asks of the mascot through
+/// `ALTER_ZERO_MASCOT_SLEEP_SECS` — whole seconds, `0` for a mascot that
+/// never sleeps — or `None`, the default, for a variable unset or unreadable
+/// ([`MascotAttention::patience`]). The smoke suite sets a few seconds, so a
+/// phase can watch it drop off and wake without waiting three minutes.
+#[must_use]
+pub fn mascot_patience(value: Option<&str>) -> Option<Duration> {
+    match value?.trim().parse::<u64>().ok()? {
+        0 => Some(Duration::MAX),
+        seconds => Some(Duration::from_secs(seconds)),
+    }
+}
+
+/// [`mascot_motion`] for a mascot with the user at the keyboard.
+///
+/// **Noticing.** Until [`noticed`](MascotAttention::noticed) its schedule is
+/// untouched. At that moment it drops whatever it was doing — its sleep
+/// included — and reacts (`Mascot::notice`: eyes wide, then glad); then it
+/// rests until the next bar boundary and takes its schedule up again there,
+/// the bars in between unplayed, so its next act still starts somewhere in
+/// a bar's middle, never straight on the heels of the reaction.
+///
+/// **Sleeping.** Roused by its launch, by the bar it resumes on after a
+/// notice, and by every touch of the composer
+/// ([`stirred`](MascotAttention::stirred)), it stays awake its
+/// [`patience`](MascotAttention::patience) past the latest of them. At the next bar boundary
+/// it nods off, and from then on it only breathes — two poses by turns, a
+/// frame every couple of seconds — until it is noticed again.
+///
+/// Holds stay exact across every join.
+#[must_use]
+pub fn mascot_motion_attended(
+    mascot: Mascot,
+    seed: u64,
+    elapsed: Duration,
+    attention: MascotAttention,
+) -> MascotMotion {
     let at = millis(elapsed);
+    match moment(mascot, at, attention) {
+        Moment::Scheduled { roused, until } => {
+            let motion = timeline(mascot, seed, at, sleep_bar(roused, attention));
+            let Some(until) = until else {
+                return motion;
+            };
+            // Before a notice: cut where the reaction begins — unless the
+            // reaction opens on the very pose it is cut in.
+            let left = until - at;
+            if millis(motion.holds) <= left {
+                return motion;
+            }
+            let holds = match notice_spans(mascot).first() {
+                Some(&(first_end, first)) if first == motion.pose => left + first_end,
+                _ => left,
+            };
+            MascotMotion {
+                pose: motion.pose,
+                holds: Duration::from_millis(holds),
+            }
+        }
+        Moment::Reacting { into } => {
+            let spans = notice_spans(mascot);
+            let (end, pose) = spans
+                .iter()
+                .copied()
+                .find(|&(end, _)| into < end)
+                .unwrap_or((into + 1, MascotPose::rest(mascot)));
+            // The notice ends on a move, so the rest after it differs.
+            MascotMotion {
+                pose,
+                holds: Duration::from_millis(end - into),
+            }
+        }
+        // At rest from the notice's end to the act of the bar it resumes
+        // on — never a sleeping one: it has only just been roused.
+        Moment::Settling { resume } => MascotMotion {
+            pose: MascotPose::rest(mascot),
+            holds: Duration::from_millis(
+                resume - at + bar_spans(mascot, seed, resume / BAR_MS)[0].0,
+            ),
+        },
+    }
+}
+
+/// Where a moment falls against what the mascot knows of the user.
+enum Moment {
+    /// On its schedule, last roused at `roused` (milliseconds) — and, for a
+    /// moment before a notice, cut at `until`, where the reaction begins.
+    Scheduled { roused: u64, until: Option<u64> },
+    /// `into` milliseconds into its reaction to noticing the user.
+    Reacting { into: u64 },
+    /// Its reaction over, at rest until the bar boundary at `resume`.
+    Settling { resume: u64 },
+}
+
+/// Where the moment `at` (milliseconds) falls for `mascot` under `attention`.
+fn moment(mascot: Mascot, at: u64, attention: MascotAttention) -> Moment {
+    let stirred = attention.stirred.map_or(0, millis);
+    let Some(noticed) = attention.noticed.map(millis) else {
+        return Moment::Scheduled {
+            roused: stirred,
+            until: None,
+        };
+    };
+    if at < noticed {
+        // A moment before the notice: only what roused it before then
+        // counts.
+        return Moment::Scheduled {
+            roused: if stirred < noticed { stirred } else { 0 },
+            until: Some(noticed),
+        };
+    }
+    let end = noticed.saturating_add(notice_ms(mascot));
+    if at < end {
+        return Moment::Reacting { into: at - noticed };
+    }
+    let resume = end.div_ceil(BAR_MS).saturating_mul(BAR_MS);
+    if at < resume {
+        return Moment::Settling { resume };
+    }
+    Moment::Scheduled {
+        roused: resume.max(stirred),
+        until: None,
+    }
+}
+
+/// The bar a mascot last roused at `roused` (milliseconds) falls asleep on:
+/// the first to open its patience or more later.
+fn sleep_bar(roused: u64, attention: MascotAttention) -> u64 {
+    roused
+        .saturating_add(attention.patience_ms())
+        .div_ceil(BAR_MS)
+}
+
+/// Whether `mascot` is asleep `elapsed` after its banner appeared, under
+/// `attention` — what a touch of the composer then wakes.
+pub(super) fn mascot_asleep(mascot: Mascot, elapsed: Duration, attention: MascotAttention) -> bool {
+    let at = millis(elapsed);
+    match moment(mascot, at, attention) {
+        Moment::Scheduled { roused, .. } => at / BAR_MS >= sleep_bar(roused, attention),
+        Moment::Reacting { .. } | Moment::Settling { .. } => false,
+    }
+}
+
+/// The schedule at `at` (milliseconds) for a mascot that falls asleep on
+/// bar `asleep_on`: its bars, and from that one on, its sleep.
+fn timeline(mascot: Mascot, seed: u64, at: u64, asleep_on: u64) -> MascotMotion {
     let (bar, into) = (at / BAR_MS, at % BAR_MS);
+    if bar >= asleep_on {
+        return asleep(mascot, at - asleep_on * BAR_MS);
+    }
     let spans = bar_spans(mascot, seed, bar);
     let index = spans
         .iter()
@@ -1986,10 +2458,33 @@ pub fn mascot_motion(mascot: Mascot, seed: u64, elapsed: Duration) -> MascotMoti
         .unwrap_or(spans.len() - 1);
     let (end, pose) = spans[index];
     let mut holds = end - into;
-    if index + 1 == spans.len() {
-        // The bar's closing rest: it lasts through the next bar's opening.
-        holds += bar_spans(mascot, seed, bar.saturating_add(1))[0].0;
+    if index + 1 == spans.len() && bar + 1 < asleep_on {
+        // The bar's closing rest: it lasts through the next bar's opening —
+        // or, before the bar it nods off on, exactly to that nod.
+        holds += bar_spans(mascot, seed, bar + 1)[0].0;
     }
+    MascotMotion {
+        pose,
+        holds: Duration::from_millis(holds),
+    }
+}
+
+/// A sleeping mascot `since` milliseconds after it began to nod off: the
+/// nod, then a breath out and a breath in by turns, for as long as it is
+/// left alone ([`Mascot::slumber`]).
+fn asleep(mascot: Mascot, since: u64) -> MascotMotion {
+    let [nod, out, breath_in] = mascot.slumber();
+    let nod_ms = mascot.nod_ms();
+    let (pose, holds) = if since < nod_ms {
+        (nod, nod_ms - since)
+    } else {
+        let into = (since - nod_ms) % (BREATH_OUT_MS + BREATH_IN_MS);
+        if into < BREATH_OUT_MS {
+            (out, BREATH_OUT_MS - into)
+        } else {
+            (breath_in, BREATH_OUT_MS + BREATH_IN_MS - into)
+        }
+    };
     MascotMotion {
         pose,
         holds: Duration::from_millis(holds),
@@ -2018,75 +2513,19 @@ fn notice_ms(mascot: Mascot) -> u64 {
     notice_spans(mascot).last().map_or(0, |&(end, _)| end)
 }
 
-/// [`mascot_motion`] for a mascot that noticed the user `noticed` after its
-/// banner appeared — the moment typing began.
-///
-/// Until then its schedule is untouched. At that moment it drops whatever
-/// it was doing and reacts (`Mascot::notice`: eyes wide, then glad);
-/// then it rests until the next bar boundary and takes its schedule up
-/// again there, the bars in between unplayed — so its next act still
-/// starts somewhere in a bar's middle, never straight on the heels of the
-/// reaction. Holds stay exact across both joins.
-#[must_use]
-pub fn mascot_motion_noticing(
-    mascot: Mascot,
-    seed: u64,
-    elapsed: Duration,
-    noticed: Duration,
-) -> MascotMotion {
-    let (at, from) = (millis(elapsed), millis(noticed));
-    let spans = notice_spans(mascot);
-    let Some(&(length, _)) = spans.last() else {
-        return mascot_motion(mascot, seed, elapsed);
-    };
-    if at < from {
-        // Not yet: the schedule as ever, cut where the notice begins —
-        // unless the notice opens on the very pose it is cut in.
-        let motion = mascot_motion(mascot, seed, elapsed);
-        let until = from - at;
-        if millis(motion.holds) <= until {
-            return motion;
-        }
-        let (first_end, first) = spans[0];
-        let holds = if first == motion.pose {
-            until + first_end
-        } else {
-            until
-        };
-        return MascotMotion {
-            pose: motion.pose,
-            holds: Duration::from_millis(holds),
-        };
-    }
-    let into = at - from;
-    if let Some(&(end, pose)) = spans.iter().find(|&&(end, _)| into < end) {
-        // The notice ends on a move, so the rest after it differs.
-        return MascotMotion {
-            pose,
-            holds: Duration::from_millis(end - into),
-        };
-    }
-    let resume = from
-        .saturating_add(length)
-        .div_ceil(BAR_MS)
-        .saturating_mul(BAR_MS);
-    if at >= resume {
-        return mascot_motion(mascot, seed, elapsed);
-    }
-    // At rest from the notice's end to the act of the bar it resumes on.
-    let opening = bar_spans(mascot, seed, resume / BAR_MS)[0].0;
-    MascotMotion {
-        pose: MascotPose::rest(mascot),
-        holds: Duration::from_millis(resume - at + opening),
-    }
-}
-
 impl App {
     /// Seed the mascot's schedule — the boundary's entropy at bootstrap, so
     /// two sessions do not move in step. Unseeded (every unit test) it is
     /// schedule 0. The greeting is the same on every seed.
     pub const fn seed_mascot_motion(&mut self, seed: u64) {
         self.mascot_motion_seed = seed;
+    }
+
+    /// How long the session's mascot stays awake untouched — `None` for the
+    /// default, [`MOTION_SLEEP_AFTER`]. The boundary sets it from the
+    /// environment at bootstrap ([`mascot_patience`]).
+    pub const fn set_mascot_patience(&mut self, patience: Option<Duration>) {
+        self.mascot_patience = patience;
     }
 
     /// Whether the banner's mascot moves right now: the **Mascot animation**
@@ -2102,22 +2541,33 @@ impl App {
     /// The banner mascot's motion at this frame — `None` when it does not
     /// move ([`banner_in_motion`](Self::banner_in_motion)), which is the
     /// resting art. Timed from the first frame the banner was up for, not
-    /// from launch, and reacting from the moment the mascot noticed the user
-    /// start typing ([`mascot_motion_noticing`]).
+    /// from launch, and attended: it reacts from the moment it noticed the
+    /// user, and sleeps once the composer has been left alone long enough
+    /// ([`mascot_motion_attended`]).
     #[must_use]
     pub fn banner_motion(&self) -> Option<MascotMotion> {
         self.banner_in_motion().then(|| {
-            let elapsed = self.since(self.banner_epoch);
-            match (self.banner_noticed, self.banner_epoch) {
-                (Some(noticed), Some(epoch)) => mascot_motion_noticing(
-                    self.mascot,
-                    self.mascot_motion_seed,
-                    elapsed,
-                    noticed.saturating_sub(epoch),
-                ),
-                _ => mascot_motion(self.mascot, self.mascot_motion_seed, elapsed),
-            }
+            mascot_motion_attended(
+                self.mascot,
+                self.mascot_motion_seed,
+                self.since(self.banner_epoch),
+                self.banner_attention(),
+            )
         })
+    }
+
+    /// What the banner's mascot knows of the user, on the banner's own
+    /// clock — nothing at all before its first frame.
+    fn banner_attention(&self) -> MascotAttention {
+        let Some(epoch) = self.banner_epoch else {
+            return self.unattended();
+        };
+        let since_epoch = |at: Duration| at.saturating_sub(epoch);
+        MascotAttention {
+            noticed: self.banner_noticed.map(since_epoch),
+            stirred: self.banner_stirred.map(since_epoch),
+            patience: self.mascot_patience,
+        }
     }
 
     /// The `/mascot` picker's highlighted mascot in motion — its preview
@@ -2131,11 +2581,21 @@ impl App {
         }
         let shown_at = self.mascot_picker.as_ref()?.shown_at;
         let mascot = self.highlighted_mascot()?;
-        Some(mascot_motion(
+        Some(mascot_motion_attended(
             mascot,
             self.mascot_motion_seed,
             self.since(shown_at),
+            self.unattended(),
         ))
+    }
+
+    /// A mascot nobody has touched, with the session's patience: the
+    /// picker's preview, and the banner before its first frame.
+    fn unattended(&self) -> MascotAttention {
+        MascotAttention {
+            patience: self.mascot_patience,
+            ..MascotAttention::default()
+        }
     }
 
     /// How long ago `epoch` was on the frame clock — zero for one not
@@ -2151,21 +2611,36 @@ impl App {
     /// hold the first frame for seconds, and a greeting must not have played
     /// to nobody.
     ///
-    /// It is also where the banner's mascot notices the user: the first
-    /// frame that finds text in a composer the last frame found empty, while
-    /// the banner moves and the mascot is not still reacting to the last
-    /// time ([`banner_motion`](Self::banner_motion)).
+    /// It is also where the banner's mascot attends to the user. A frame
+    /// that finds the composer changed since the last — typed in, deleted
+    /// from, the caret moved — rouses it, which keeps it awake a while
+    /// longer; and it **notices**, reacting at once, when that change wakes
+    /// it from its sleep, or is the first text in a composer the last frame
+    /// found empty and it is not still reacting to the last time
+    /// ([`banner_motion`](Self::banner_motion)).
     pub(super) fn latch_mascot_clocks(&mut self) {
         let now = self.pulse;
         self.banner_epoch.get_or_insert(now);
         if let Some(picker) = self.mascot_picker.as_mut() {
             picker.shown_at.get_or_insert(now);
         }
-        let typing = !self.input.is_empty();
-        if typing && !self.composer_had_text && self.banner_in_motion() && !self.noticing(now) {
+        // The text's length and the caret say whether the composer was
+        // touched, without keeping a copy of the draft.
+        let mark = (self.input.text().len(), self.input.cursor());
+        let before = std::mem::replace(&mut self.composer_mark, mark);
+        if mark == before || !self.banner_in_motion() {
+            return;
+        }
+        let began = mark.0 > 0 && before.0 == 0;
+        let asleep = mascot_asleep(
+            self.mascot,
+            self.since(self.banner_epoch),
+            self.banner_attention(),
+        );
+        if asleep || (began && !self.noticing(now)) {
             self.banner_noticed = Some(now);
         }
-        self.composer_had_text = typing;
+        self.banner_stirred = Some(now);
     }
 
     /// Whether the banner's mascot is still reacting, at frame-clock reading
@@ -2182,5 +2657,6 @@ impl App {
     pub(super) const fn restart_banner_motion(&mut self) {
         self.banner_epoch = None;
         self.banner_noticed = None;
+        self.banner_stirred = None;
     }
 }

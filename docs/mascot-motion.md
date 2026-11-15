@@ -2,11 +2,13 @@
 
 The startup banner's mascot (`docs/header.md`, `docs/mascot.md`) is alive
 while there is nothing else to look at: from launch until the conversation
-holds its first cell it hops, dances, peeks out to one side, waves, taps its
-feet, winks, squints, glances about, dozes off and starts awake — a
-different thing every few seconds — and the moment you start typing it
-notices you. The moment a message is sent it settles into its resting art
-for good, because from then on it is scrollback.
+holds its first cell it hops, dances, twirls, peeks out to one side, waves,
+taps its feet, winks, squints, glances about, dozes off and starts awake —
+a ripple of light or a rainbow crossing it now and then — a different thing
+every few seconds, and the moment you start typing it notices you. Left
+alone for three minutes it falls asleep, and a key wakes it. The moment a
+message is sent it settles into its resting art for good, because from then
+on it is scrollback.
 
 ```
  ▙▄▙▄▟▄▟        ▙▙▙▄▟▟▟       ▐▄▟▄▄▙▄▌        ▗ ▗  ▖ ▖       ▖ ▖ ▗ ▗
@@ -62,11 +64,20 @@ one's own `Body` — the poses its art has room for:
 | `peeking`    | leant, and looking the same way                  | `Peek`         |
 | `dipped`     | half a row lower and half a column to each side  | `Dance`        |
 | `foot_up`    | the outer foot on each side lifted (not a shift) | `Tap`          |
+| `turned`     | squeezed toward its middle: three-quarters on, nearly side-on (not a shift) | `Twirl` |
+
+A **twirl** is the flip a paper puppet makes: the art squeezed toward its
+middle — its spikes, ears, eyes and feet all kept, closer together — to
+two-thirds its width, to a third, and edge-on, where every mascot is the
+same one-cell sliver (`EDGE_ON`); then back the way it went. Its top and its
+feet stay where they stand, and its eyes stay on its face until it is
+edge-on.
 
 The bloom fills its block from edge to edge, so it has no room to lean; the
 sprout stands on the block's floor, so it has no room to drop — it neither
 hops nor bounces (it once sprang *up*, cutting off its own leaf's tip; that
-frame is gone). The gem has no eyes to shut or look with and no feet. The
+frame is gone). The gem has no eyes to shut or look with and no feet, and
+its flourish is already a spin, so it has no second twirl. The
 tests decode every whole-body still to half cells and find the shift that
 makes it the resting art again (`shift_of`), so a hand-typed frame cannot
 drift from it.
@@ -84,7 +95,25 @@ stronger of the two — and how a lit glyph is coloured is the renderer's:
 lifted off the banner gradient toward `shimmer_highlight()`, the status
 verb's own crest, so under the `ansi` theme, whose colours the terminal
 owns, a cell steps to the highlight whole instead of mixing (a glow shows
-there as one flash at its peak).
+there as one flash at its peak). A **ripple** is a ring of the same light
+about the block's middle, a column further out a still — full on the ring,
+half a column off it, the glint's own steps — and as round on screen as
+cells allow: a row counts for two columns, a cell being twice as tall as it
+is wide.
+
+A **rainbow band** is the one light that is colour: the glint's leaning
+sweep, nine columns wide, washing each glyph under it in a hue instead of
+lifting it toward white. `MascotPose::hue(col, row)` says where along the
+spectrum a glyph is and how strongly it shows (whole across the band, half
+on its outermost column), and the renderer maps that onto
+`mascot_prism_color` — the **active theme's own six hues** in the order a
+rainbow has them: its error red, warning amber and success green, the two
+ends of the banner gradient, and the thinking purple. So the rainbow follows
+`/theme` like everything else, centred on the block the whole mascot wears
+the spectrum for an instant, and under `ansi` it steps through the
+terminal's own six colours instead of mixing. A rotating beam and a glitter
+of random cells were drawn too, and thrown away: at nine cells by three
+they are noise.
 
 **Sparks** are the one exception to block glyphs: the gem's twinkles draw
 `·`, `✢` and `✶` — the `sparkle` spinner's own glyphs (`docs/spinner.md`),
@@ -118,25 +147,28 @@ side is the same stills in a mirror (`Gesture::mirrored`).
 | `Wiggle(side)`   | the whole mascot leans one way, then the other, twice                |
 | `Peek(side)`     | it looks one way, leans out after its eyes, and comes back           |
 | `Dance(side)`    | it dips to one side, stands, dips to the other, and again            |
+| `Twirl`          | it turns about on the spot: narrower, edge-on, and round again       |
 | `Wave(side)`     | a hello with an arm — or both, or the claws                          |
 | `Cheer`          | a hop with the arms thrown up at the top of it                       |
 | `Patter`         | the feet patter on the spot, two at a time                           |
 | `Tap(side)`      | the outer foot on one side taps, then the other's, and again         |
 | `Glow`           | the whole mascot swells with light and fades (colour only)           |
+| `Ripple`         | a ring of light spreads from its middle to its edges (colour only)   |
+| `Prism(side)`    | a slanted band of every hue the theme has crosses it (colour only)   |
 | `Glint(side)`    | a slanted band of light crosses the art (colour only)                |
 
 Every mascot has a signature and a flourish of its own, and the light. Not
 every one has a body for the rest: `Mascot::stills(gesture)` answers with no
 stills for a move its body cannot make, and no act of a mascot asks for one:
 
-| mascot   | signature                             | flourish                          | hop            | bounce · wiggle · peek · dance · tap | wave       | cheer         | asleep           |
-| -------- | ------------------------------------- | --------------------------------- | -------------- | ------------------------------------ | ---------- | ------------- | ---------------- |
-| `crest`  | ruffles its frill and flares it wide  | a ripple along the frill and back | down           | all five                             | one arm    | both arms up  | frill half down  |
-| `bloom`  | swells                                | its head wobbles                  | down           | bounce, tap                          | flaps both | both arms up  | head to one side |
-| `sprout` | its leaf sways                        | unfurls two leaves                | —              | wiggle, peek                         | one arm    | arms, rooted  | leaf bent        |
-| `twin`   | flicks one ear down, then the other   | splays both ears                  | down           | all five                             | —          | ears splayed  | one ear flat     |
-| `skiter` | its legs skitter side to side         | scuttles half a cell each way     | down           | bounce, peek, dance                  | both claws | claws up      | as it stands     |
-| `gem`    | catches the light: two flashes        | spins, edge-on and back           | floats, slowly | wiggle, dance                        | —          | —             | —                |
+| mascot   | signature                             | flourish                          | hop            | bounce · wiggle · peek · dance · tap · twirl | wave       | cheer         | dozing           |
+| -------- | ------------------------------------- | --------------------------------- | -------------- | -------------------------------------------- | ---------- | ------------- | ---------------- |
+| `crest`  | ruffles its frill and flares it wide  | a ripple along the frill and back | down           | all six                                      | one arm    | both arms up  | frill half down  |
+| `bloom`  | swells                                | its head wobbles                  | down           | bounce, tap, twirl                           | flaps both | both arms up  | head to one side |
+| `sprout` | its leaf sways                        | unfurls two leaves                | —              | wiggle, peek, twirl                          | one arm    | arms, rooted  | leaf bent        |
+| `twin`   | flicks one ear down, then the other   | splays both ears                  | down           | all six                                      | —          | ears splayed  | one ear flat     |
+| `skiter` | its legs skitter side to side         | scuttles half a cell each way     | down           | bounce, peek, dance, twirl                   | both claws | claws up      | as it stands     |
+| `gem`    | catches the light: two flashes        | spins, edge-on and back           | floats, slowly | wiggle, dance                                | —          | —             | —                |
 
 The gem has no eyes; its one centre facet stands in for one. Its `Blink` is
 the facet closing, its `Glance` the facet sliding half a cell at a time to a
@@ -175,8 +207,10 @@ Each mascot has two lists of acts (`Mascot::moves`, `Mascot::looks`):
 
 - its **moves** — `Signature` · `Flourish` · its tricks · `Hop, Hop` ·
   `HappyHop` · `Cheer, Blink` · `Wave, Wink` (or `Wave, Blink` where both
-  arms wave) · `Patter` · `Tap` · `Wiggle` · `Peek` · `Dance` · `Glow` ·
-  `Glint`, less whatever its body cannot make — eleven to fifteen each;
+  arms wave) · `Patter` · `Tap` · `Wiggle` · `Peek` · `Dance` ·
+  `Twirl, Cross, Blink` (round it goes, and its eyes cross — dizzy — until
+  it blinks them straight) · `Glow` · `Ripple` · `Prism` · `Glint`, less
+  whatever its body cannot make — fourteen to eighteen each;
 - its **looks** — `Blink` · `Glance` · `Look` · `Wink` · `Dart` ·
   `Cross, Blink` · `Widen, Blink` · `Squint` · `Huh` ·
   `Doze, Blink, Blink` — eight for the lidless sprout and skitterer, and six
@@ -257,13 +291,48 @@ Then it rests until the next bar boundary and takes its schedule up again
 there, the bars in between unplayed, so its next act still starts in a
 bar's middle rather than on the reaction's heels.
 
-`app::mascot_motion_noticing(mascot, seed, elapsed, noticed)` is that
-timeline, as pure as the other: before `noticed` it is `mascot_motion`
-exactly, holds stay exact across both joins, and from the bar it resumes on
-it is `mascot_motion` again. It notices once per beginning — typing on is
-not noticing again, and neither is emptying the composer and typing while
-it is still reacting — but a composer emptied and filled again later is a
-fresh start, and gets a fresh look.
+`app::mascot_motion_attended(mascot, seed, elapsed, attention)` is that
+timeline, as pure as the other — `MascotAttention { noticed, stirred,
+patience }` being what the mascot knows of the user: before `noticed` its
+schedule is untouched, holds stay exact across both joins, and from the bar
+it resumes on it is on its schedule again (`mascot_motion` is the same
+function with nobody at the keyboard). It notices once per beginning —
+typing on is not noticing again, and neither is emptying the composer and
+typing while it is still reacting — but a composer emptied and filled again
+later is a fresh start, and gets a fresh look; and any touch at all notices
+when it finds the mascot asleep (below).
+
+## When it sleeps
+
+A mascot nobody rouses stays awake `MOTION_SLEEP_AFTER` — three minutes —
+and then, at the next bar boundary, it **falls asleep**: it nods off (a lid
+drooping, or for the lidless a sag) and from then on only breathes, two
+poses by turns with its eyes shut in both, 2.4 s out and 1.6 s in
+(`Mascot::slumber`):
+
+| mascot   | breath out                  | breath in            |
+| -------- | --------------------------- | -------------------- |
+| `crest`  | its frill half down         | its frill up         |
+| `bloom`  | its head as it rests        | its head swollen     |
+| `sprout` | its leaf drooped            | its leaf up          |
+| `twin`   | its ears half folded        | its ears up          |
+| `skiter` | sunk onto its legs          | standing             |
+| `gem`    | dark                        | a faint glow         |
+
+What rouses it is its launch, the bar it resumes on after a notice, and
+every **touch of the composer** — a character typed or deleted, the caret
+moved (`MascotAttention::stirred`; `App::latch_mascot_clocks` tells a touch
+from the composer's length and caret, so no copy of the draft is kept). So
+it sleeps when *you* have gone quiet, never over someone still typing. A
+touch while it sleeps **wakes** it: that is a notice like any other — its
+eyes fly open, it is glad, and it is awake three minutes more.
+
+Sleep is also the banner at its cheapest. Awake, an idle banner draws a
+dozen frames in six seconds; asleep, three — a frame every couple of
+seconds on a terminal left open all afternoon. `ALTER_ZERO_MASCOT_SLEEP_SECS`
+sets the patience for a run (`app::mascot_patience`: whole seconds, `0` for
+a mascot that never sleeps), which is how the smoke suite watches it drop
+off and wake in seconds rather than minutes.
 
 ## When it does not
 
@@ -326,7 +395,8 @@ on it and it goes on through its moves and its looks. The preview's clock is
 its own (`MascotPicker::shown_at`, latched on the first frame after the
 highlight lands, cleared whenever the highlight moves), so it never depends
 on how long the session has been running. Typing in its search field is not
-typing in the composer: the preview never notices it.
+typing in the composer: the preview never notices it, and one left on a
+single mascot for the session's patience falls asleep like any other.
 
 A page that ticks between keystrokes must not sign its flow on its rows
 (`docs/view-flow.md`): the picker signs its selection and query instead,
@@ -344,13 +414,17 @@ captures is a failure that says nothing about the app.
 ## API
 
 - `app::mascot_motion(mascot, seed, elapsed) -> MascotMotion { pose, holds }`
-  — the timeline; `MOTION_BAR`, `MOTION_GREETING_DELAY`,
-  `MOTION_ACT_EARLIEST`/`MOTION_ACT_LATEST` are its measures.
-  `app::mascot_motion_noticing(mascot, seed, elapsed, noticed)` — the same
-  timeline with the user noticed at `noticed`.
+  — the timeline with nobody at the keyboard; `MOTION_BAR`,
+  `MOTION_GREETING_DELAY`, `MOTION_ACT_EARLIEST`/`MOTION_ACT_LATEST` and
+  `MOTION_SLEEP_AFTER` are its measures.
+  `app::mascot_motion_attended(mascot, seed, elapsed, attention)` — the same
+  timeline for a `MascotAttention { noticed, stirred, patience }`;
+  `app::mascot_patience` reads the run's patience.
 - `app::MascotPose` — one instant: `MascotPose::rest`, `rows()` (the body
   with its eyes, as the rows to draw), `light(col, row)` (how strongly the
-  pose's light falls on a glyph) and the light itself, `glint` and `glow`.
+  pose's light falls on a glyph), `hue(col, row)` (where along the rainbow a
+  band puts it, and how strongly) and the light itself: `glint`, `glow`,
+  `ripple` and `prism`.
 - `app::Gesture`, `app::Side`, `Gesture::mirrored`, `Gesture::ALL`, and
   `Mascot::stills(gesture) -> Vec<Still { pose, hold }>` — the stills
   (`app/mascot_motion.rs`: the eyes' one choreography, the whole body's one
@@ -358,12 +432,15 @@ captures is a failure that says nothing about the app.
   written against the catalog's own resting rows, so a frame can only
   differ in the rows it redraws).
 - Inside `app`: `Beat`, `GREETING`, `Mascot::moves`/`looks` (the acts),
-  `Mascot::notice`, `Mascot::late`, `Trick` and `Mascot::trick_stills` (the
-  tricks, each a named `const`), `Kind` and
+  `Mascot::notice`, `Mascot::late`, `Mascot::slumber`, `Trick` and
+  `Mascot::trick_stills` (the tricks, each a named `const`), `Kind` and
   `dealt(seed, kind, turn, count, late)` (which act a turn plays).
-- `App::seed_mascot_motion`, `App::banner_in_motion`, `App::banner_motion`,
-  `App::mascot_preview_motion`; the clocks, and the notice, are latched in
-  `App::set_pulse`.
+- `App::seed_mascot_motion`, `App::set_mascot_patience`,
+  `App::banner_in_motion`, `App::banner_motion`,
+  `App::mascot_preview_motion`; the clocks, the notice and every touch of
+  the composer are latched in `App::set_pulse`.
+- `ui::theme::mascot_prism_color(place)` — the rainbow, in the active
+  theme's hues.
 - `ui::banner_motion_lines(app, width)` — the banner in its current pose, or
   `None` when nothing moves (the narrow badge tier has no art to move);
   `ui::mascot_motion_due(app, width, banner_on_screen)` — how long until
@@ -380,7 +457,9 @@ A new look for every mascot is a list of eye states in
 `Mascot::look_stills`; a new move of the whole body for every mascot is a
 choreography in `Mascot::whole_body_stills` over a pose each `Body` either
 has or leaves `None`; a move for one mascot is a table of frames beside its
-others and an arm in `Mascot::body_frames`, or a `Trick`. Any of them
+others and an arm in `Mascot::body_frames`, or a `Trick`; a new light is a
+field on `MascotPose` that `light` (white) or `hue` (colour) reads, swept by
+`Mascot::sweep_stills` if it crosses the block. Any of them
 becomes something the mascot *does* by being listed in an act
 (`CREST_MOVES`, `LOOKS`, …), and the tests then hold it to the rules without
 being told about it: the art block's shape, no still that repeats its
@@ -388,71 +467,90 @@ neighbour, a sided move mirrored, a whole-body move an exact half-cell
 shift, the act fitting its bar. Draw the frames on the half-cell grid and
 **look at them rendered** before typing them in — every frame here was, and
 a third of the candidates did not survive it (a mouth, eyes looking down, a
-sparkle of loose cells, a sprout hopping clean out of its own leaf).
+sparkle of loose cells, a sprout hopping clean out of its own leaf, twirl
+frames squeezed by rule rather than by hand, which lost the crest its frill
+and every mascot its feet).
 
 ## Tests
 
 - `app/tests/mascot_motion.rs` — the stills: every one keeps the art block's
   shape (a spark only in a cell the resting art leaves bare, and only on the
   gem) and none repeats its neighbour; a blink closes every eye and nothing
-  else, through a lid where the glyphs allow one; a wink closes one; a
-  glance looks one way then the other, left first when asked, and the gem's
-  facet slides half a cell at a time; a look holds; a squint lids both eyes,
-  a puzzled look one; darting eyes trade two looks; crossed eyes look at each
+  else, through a lid where the glyphs allow one; a wink closes one; a glance
+  looks one way then the other, left first when asked, and the gem's facet
+  slides half a cell at a time; a look holds; a squint lids both eyes, a
+  puzzled look one; darting eyes trade two looks; crossed eyes look at each
   other; wide eyes open the hole; a doze sags, sleeps a second and starts
   awake; every signature and every flourish is the mascot's own; every
   whole-body still is the resting art moved whole on the half-cell grid — a
-  hop half a row down, a happy hop three bounces with the eyes shut, a
-  wiggle, a peek that looks then leans, a dance's dips — and the skitterer's
-  scuttle and the gem's rock with them; a wave leaves the face alone; a
-  cheer is a hop with the arms up, the sprout's its arms alone; pattering
-  feet trade places, two a step, and a tap lifts the outer foot on each side
-  in turn; every trick does what it is named for, is its mascot's own and is
-  in its acts, and a sided one is mirrored; a sided gesture the other way is
-  its mirror image; the glint's shape, the glow's swell, the gem's two
-  flashes and its spin; a mascot makes no move its body lacks (the room its
-  art leaves, read off the art), and every one makes those its body has
-  room for. The acts: plenty of each kind, none playing like another, one
-  bare blink, every one fitting its bar, a look moving only the eyes and a
-  move more. The schedule: the greeting's order, the same on every seed;
-  bars open and close at rest and acts are spaced 2.7–5.3 s apart and never
-  keep time; a long act starts early enough to finish; a hold runs exactly
-  to the next pose that differs, across a bar boundary; a deal plays every
-  act once a cycle, never one twice in a row, afresh each cycle, never opens
-  on what the greeting showed, and leaves the late act out of the first —
-  so the doze waits more than half a minute, on the timeline too; moves and
-  looks take turns and play what is dealt; a sided act plays both ways; a
-  bare blink is a small share; half a minute shows seven different things.
-  The notice: wide eyes then something glad, at once, then rest to the next
-  bar and the schedule again, untouched before it, holds exact throughout.
-  And the session: the epoch latch, `/clear`'s reset, the picker's own
-  clock, the predicate's three conditions, typing noticed once as it begins
-  and again only when it begins again, a new mascot greeting.
-- `ui/tests/header.rs` — the resting pose is the banner as committed; a
-  pose swaps the art and nothing beside it; light lifts exactly the glyphs
-  the pose lights — a glint's band, a glow's every glyph — and keeps to the
-  terminal's colours under `ansi`; `banner_motion_lines` is `None` once a
-  cell lands, with the setting off, and in the badge tier; the committed
-  banner and the transcript never move; when the next frame is due, and that
-  a still banner asks for none.
+  hop half a row down, a happy hop three bounces with the eyes shut, a wiggle,
+  a peek that looks then leans, a dance's dips — and the skitterer's scuttle
+  and the gem's rock with them; a twirl narrows about its own middle to one
+  cell edge-on and comes back the way it went, as tall as it stands, its eyes
+  on its face until it is edge-on, the same sliver for every mascot; a wave
+  leaves the face alone; a cheer is a hop with the arms up, the sprout's its
+  arms alone; pattering feet trade places, two a step, and a tap lifts the
+  outer foot on each side in turn; every trick does what it is named for, is
+  its mascot's own and is in its acts, and a sided one is mirrored; a sided
+  gesture the other way is its mirror image; the glint's shape, the glow's
+  swell, the gem's two flashes and its spin; a ripple starts in the very
+  middle and reaches further every still, lighting ink only; a rainbow band
+  tints every glyph whole as it passes and no still tints nothing, holds the
+  spectrum in order across its width, leans like the glint, and from the right
+  is the same sweep backwards; a mascot makes no move its body lacks (the room
+  its art leaves, read off the art), and every one makes those its body has
+  room for. The acts: plenty of each kind, none playing like another, one bare
+  blink, every one fitting its bar, a look moving only the eyes and a move
+  more, a twirl leaving it dizzy. The schedule: the greeting's order, the same
+  on every seed; bars open and close at rest and acts are spaced 2.7–5.3 s
+  apart and never keep time; a long act starts early enough to finish; a hold
+  runs exactly to the next pose that differs, across a bar boundary; a deal
+  plays every act once a cycle, never one twice in a row, afresh each cycle,
+  never opens on what the greeting showed, and leaves the late act out of the
+  first — so the doze waits more than half a minute, on the timeline too;
+  moves and looks take turns and play what is dealt; a sided act plays both
+  ways; a bare blink is a small share; half a minute shows seven different
+  things. The notice: wide eyes then something glad, at once, then rest to the
+  next bar and the schedule again, untouched before it, holds exact
+  throughout. Sleep: left alone it nods off at the bar three minutes on and
+  breathes, eyes shut, each mascot in its own way, in the art block's shape,
+  holds exact across the join, a fraction of its waking frames; a touch of the
+  composer keeps it awake three minutes more; typing wakes it with the notice
+  and it sleeps again three minutes after; its patience can be set, and read
+  from the environment. And the session: the epoch latch, `/clear`'s reset,
+  the picker's own clock, the predicate's three conditions, typing noticed
+  once as it begins and again only when it begins again, a new mascot
+  greeting, the banner asleep when nobody types, woken by a key or a move of
+  the caret but not by a key that leaves the composer alone, and kept awake by
+  typing on.
+- `ui/tests/header.rs` — the resting pose is the banner as committed; a pose
+  swaps the art and nothing beside it; light lifts exactly the glyphs the pose
+  lights — a glint's band, a glow's every glyph, a ripple's ring — and keeps
+  to the terminal's colours under `ansi`; the rainbow runs through the theme's
+  six hues, washes exactly the glyphs under the band, and under `ansi` wears
+  only the terminal's own; `banner_motion_lines` is `None` once a cell lands,
+  with the setting off, and in the badge tier; the committed banner and the
+  transcript never move; when the next frame is due, and that a still banner
+  asks for none.
 - `ui/tests/mascot_view.rs` — the preview wears the highlighted mascot's
-  motion, every mascot greets in it, the setting stills it, and the page
-  holds its height through every pose.
+  motion, every mascot greets in it, the setting stills it, and the page holds
+  its height through every pose.
 - `term.rs` — the seat's bookkeeping, over a viewport that paints into
-  nothing: seated only when wholly on screen, where the first frame wrote
-  it; a pose painted over it and rest back without one; put at rest by a
-  scroll and carried up; posed again in the same frame after a commit, a
-  commit that scrolls, and a region that grows past the bottom; unseated by
-  a scroll past the top, a resize, and a rebuild that outgrew the screen;
-  reseated by a rebuild; settled on the way out.
+  nothing: seated only when wholly on screen, where the first frame wrote it;
+  a pose painted over it and rest back without one; put at rest by a scroll
+  and carried up; posed again in the same frame after a commit, a commit that
+  scrolls, and a region that grows past the bottom; unseated by a scroll past
+  the top, a resize, and a rebuild that outgrew the screen; reseated by a
+  rebuild; settled on the way out.
 - `scripts/smoke.sh` Phase 154 — a real terminal with the animation on: the
-  art moves within the greeting; between acts not one frame is drawn; the
-  bar after the greeting plays a move and the bar after that moves the
-  eyes; a long idle draws a handful of frames, never a chain; typing into
-  the empty composer makes the mascot notice at once; choosing a mascot in
-  `/mascot` greets with it in the banner; the first message leaves the
-  banner at rest, colours and all, in the frame that commits it, and it
-  never moves again on screen or in scrollback; `/clear` greets again; a
-  quit mid-glint leaves the resting art; the `/mascot` preview moves; and
-  the env seed and the `/settings` row still it. Every other phase runs
-  with the animation off.
+  art moves within the greeting; between acts not one frame is drawn; the bar
+  after the greeting plays a move and the bar after that moves the eyes; a
+  long idle draws a handful of frames, never a chain; typing into the empty
+  composer makes the mascot notice at once; with its patience shortened it
+  falls asleep, eyes shut through both halves of its breath, drawing a quarter
+  of its waking frames, and a key wakes it; choosing a mascot in `/mascot`
+  greets with it in the banner; the first message leaves the banner at rest,
+  colours and all, in the frame that commits it, and it never moves again on
+  screen or in scrollback; `/clear` greets again; a quit mid-glint leaves the
+  resting art; the `/mascot` preview moves; and the env seed and the
+  `/settings` row still it. Every other phase runs with the animation off.

@@ -711,13 +711,16 @@ fn a_pose_changes_nothing_in_the_badge_tier() {
 }
 
 /// The gestures of `mascot` that move no glyph: light on the resting art —
-/// a glint either way, a glow, and the gem's signature, which is a flash.
+/// a glint either way, a glow, a ripple, and the gem's signature, which is
+/// a flash. (The rainbow band is colour, not light, and has tests of its
+/// own below.)
 fn light_gestures(mascot: Mascot) -> Vec<crate::app::Gesture> {
     use crate::app::{Gesture, Side};
     let mut gestures = vec![
         Gesture::Glint(Side::Left),
         Gesture::Glint(Side::Right),
         Gesture::Glow,
+        Gesture::Ripple,
     ];
     if mascot == Mascot::Gem {
         gestures.push(Gesture::Signature);
@@ -861,6 +864,125 @@ fn light_keeps_to_the_terminals_own_colours_under_the_ansi_theme() {
             }
             assert!(lit_somewhere, "{gesture:?} still shows");
         }
+    });
+}
+
+#[test]
+fn the_rainbow_runs_through_the_themes_six_hues() {
+    // Red to purple in the order a rainbow has them, each the active
+    // theme's own: its error, warning and success hues, the two ends of the
+    // banner gradient, and the thinking purple.
+    use crate::ui::theme::{
+        error_color, header_gradient_end, header_gradient_start, mascot_prism_color,
+        status_retry_color, status_thinking_color, tool_ok_color,
+    };
+    use crate::ui::wrap::lerp_color;
+    let stops = [
+        error_color(),
+        status_retry_color(),
+        tool_ok_color(),
+        header_gradient_start(),
+        header_gradient_end(),
+        status_thinking_color(),
+    ];
+    for (index, stop) in stops.iter().enumerate() {
+        assert_eq!(
+            mascot_prism_color(index as f32 / 5.0),
+            *stop,
+            "stop {index}"
+        );
+    }
+    // Between two stops it is a mix of them, and past either end the end.
+    assert_eq!(mascot_prism_color(0.1), lerp_color(stops[0], stops[1], 0.5));
+    assert_eq!(mascot_prism_color(0.9), lerp_color(stops[4], stops[5], 0.5));
+    assert_eq!(mascot_prism_color(-1.0), stops[0]);
+    assert_eq!(mascot_prism_color(2.0), stops[5]);
+}
+
+#[test]
+fn a_rainbow_band_washes_the_glyphs_under_it_and_no_others() {
+    // Which glyphs, which hue and how strongly is the pose's
+    // (`MascotPose::hue`); the banner colours exactly those.
+    use crate::app::{Gesture, Side};
+    use crate::ui::header::banner_lines;
+    use crate::ui::theme::mascot_prism_color;
+    use crate::ui::wrap::blend_color;
+    for mascot in Mascot::ALL {
+        let mut app = with_session();
+        app.set_mascot(mascot);
+        let rest = header_lines(&app, 90);
+        for side in [Side::Left, Side::Right] {
+            for still in mascot.stills(Gesture::Prism(side)) {
+                let pose = still.pose;
+                let lines = banner_lines(&app, mascot, &pose, 90);
+                assert_ne!(lines, rest, "{}: a still drawn for nothing", mascot.name());
+                for (row, (line, rest_line)) in lines.iter().zip(&rest).enumerate() {
+                    assert_eq!(plain(line), plain(rest_line), "colour moves no glyph");
+                    let (tinted, resting) = (column_colors(line), column_colors(rest_line));
+                    assert_eq!(tinted.len(), resting.len());
+                    for col in 0..tinted.len() {
+                        let expected = match pose.hue(col, row) {
+                            Some((place, strength)) => Some(blend_color(
+                                mascot_prism_color(place),
+                                resting[col].expect("the art is coloured"),
+                                strength,
+                            )),
+                            None => resting[col],
+                        };
+                        assert_eq!(
+                            tinted[col],
+                            expected,
+                            "{} band at {:?}: row {row} col {col}",
+                            mascot.name(),
+                            pose.prism
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rainbow_keeps_to_the_terminals_own_colours_under_the_ansi_theme() {
+    // Named colours cannot be mixed, so the band steps through the
+    // terminal's own six — each cell its resting colour or one of them,
+    // whole.
+    use crate::app::{Gesture, Side, Theme};
+    use crate::ui::header::banner_lines;
+    use crate::ui::theme::{
+        error_color, header_gradient_end, header_gradient_start, status_retry_color,
+        status_thinking_color, tool_ok_color,
+    };
+    with_theme(Theme::Ansi, || {
+        let hues = [
+            error_color(),
+            status_retry_color(),
+            tool_ok_color(),
+            header_gradient_start(),
+            header_gradient_end(),
+            status_thinking_color(),
+        ];
+        let mut app = with_session();
+        app.set_mascot(Mascot::Skiter);
+        let rest = header_lines(&app, 90);
+        let mut worn = std::collections::BTreeSet::new();
+        for still in Mascot::Skiter.stills(Gesture::Prism(Side::Left)) {
+            let lines = banner_lines(&app, Mascot::Skiter, &still.pose, 90);
+            for (line, rest_line) in lines.iter().zip(&rest) {
+                for (colour, resting) in column_colors(line).iter().zip(column_colors(rest_line)) {
+                    let hue = hues.iter().position(|hue| Some(*hue) == *colour);
+                    assert!(
+                        *colour == resting || hue.is_some(),
+                        "an invented colour: {colour:?}"
+                    );
+                    if *colour != resting {
+                        worn.extend(hue);
+                    }
+                }
+            }
+        }
+        assert!(worn.len() >= 4, "the band shows its colours: {worn:?}");
     });
 }
 
