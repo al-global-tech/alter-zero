@@ -135,6 +135,14 @@ impl<'t> Session<'t> {
             app.set_theme(theme);
         }
         alter_zero::ui::activate_theme(app.theme());
+        // How a markdown link to a web page shows (docs/links.md *Labels*):
+        // its label alone where this terminal is known to open the link, the
+        // URL riding the label's hyperlink; `label (url)` everywhere else, so
+        // a label never hides the only usable URL. Read once, like the theme,
+        // before anything renders.
+        alter_zero::links::set_link_targets(alter_zero::links::LinkTargets::detect(|name| {
+            std::env::var(name).ok()
+        }));
 
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
 

@@ -40,6 +40,22 @@ release heading when a version is cut.
 
 ### Changed
 
+- **A link in a reply shows its label, not its URL.** A reply's
+  `Source: [FIDE](https://www.fide.com/…)` used to read
+  `Source: FIDE (https://www.fide.com/…)`, the whole address spelled out
+  beside a label that already opened it. On a terminal that opens links
+  (kitty, Ghostty, WezTerm, iTerm2, VS Code, Alacritty, Windows Terminal,
+  GNOME Terminal and the other VTE terminals, foot) it now reads
+  `Source: FIDE`, the label underlined in the link colour and opening the
+  full URL from any piece of it, on any row it wraps to; a table of sources
+  is as wide as its labels.
+  The URL stays in the text wherever hiding it could lose it: inside tmux,
+  screen or zellij, on a terminal the app does not recognise, for a
+  `mailto:` or file link, and when the label spells a different URL from the
+  one it opens. `ALTER_ZERO_HYPERLINKS=1` shows labels alone on any
+  terminal, `=0` keeps every URL, and `/export` always writes the URL after
+  its label (`docs/links.md`).
+
 - **Auto mode's safety check answers in JSON, and a reply that is not
   exactly a verdict is never acted on.** The classifier that reviews a
   command in your place used to answer `<block>yes</block>` or

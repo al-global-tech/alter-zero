@@ -92,6 +92,43 @@ fn table_row_centers_a_short_cell_against_a_wrapped_one() {
 }
 
 #[test]
+fn a_link_cell_is_as_wide_as_its_label() {
+    // A cell's width is its rendered text, and a web link's label stands
+    // alone there (`docs/links.md` *Labels*): the column fits `FIDE`, not a
+    // hundred-column URL, so the table stays a grid instead of falling to
+    // records — and every row of it opens the whole URL.
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let text = format!(
+        "| Event | Source |\n\
+         |-------|--------|\n\
+         | World Championship 2026 | [FIDE]({url}) |"
+    );
+    let lines = message_lines(Role::Assistant, &text, 60);
+    let rows: Vec<String> = lines.iter().map(plain).collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("World Championship 2026") && r.contains("│ FIDE")),
+        "the link sits in its column beside its row: {rows:#?}"
+    );
+    assert!(
+        rows.iter().all(|r| !r.contains("https")),
+        "the URL takes no width: {rows:#?}"
+    );
+    let widest = rows.iter().map(|r| cols(r)).max().unwrap_or(0);
+    assert!(widest < 45, "the grid fits its content: {rows:#?}");
+    let label = lines
+        .iter()
+        .flat_map(|l| &l.spans)
+        .find(|s| s.content.contains("FIDE"))
+        .expect("the label span");
+    assert_eq!(
+        crate::links::style_link(&label.style).as_deref(),
+        Some(url),
+        "the label opens the URL"
+    );
+}
+
+#[test]
 fn assistant_table_centers_headers_and_short_cells_like_claude_code() {
     // The reported screenshot, end to end: `Check`/`Result` centred in their
     // columns, and a one-line cell vertically centred beside its wrapped

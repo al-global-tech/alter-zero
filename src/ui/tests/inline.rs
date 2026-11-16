@@ -3,7 +3,7 @@
 //! fragment still opens whole.
 
 use super::*;
-use crate::links::style_link;
+use crate::links::{LinkTargets, style_link, with_link_targets};
 use crate::markdown::parse_inline;
 use crate::ui::inline::{inline_spans, wrap_inline};
 use crate::ui::theme::link_url_color;
@@ -46,12 +46,55 @@ fn a_bare_url_is_marked_with_its_full_target() {
     );
 }
 
+/// The visible text of `segments`, joined.
+fn joined(segments: &[(String, Style)]) -> String {
+    segments.iter().map(|(t, _)| t.as_str()).collect()
+}
+
+/// Whether `style` wears the link dress: the link colour, underlined.
+fn dressed(style: &Style) -> bool {
+    style.fg == Some(link_url_color()) && style.add_modifier.contains(Modifier::UNDERLINED)
+}
+
 #[test]
-fn a_markdown_link_marks_its_text_and_shown_url() {
-    let segs = inline_spans(
-        &parse_inline("see [docs](https://x.com/d) ok"),
-        Style::default(),
+fn a_web_link_shows_only_its_label_dressed_as_the_link() {
+    // The reported render: `Source: [FIDE](https://www.fide.com/…)` used to
+    // read `Source: FIDE (https://www.fide.com/…)`, the URL spelled out
+    // beside a label that already opened it. On a terminal that opens links
+    // the label alone is the link — highlighted in the link dress, carrying
+    // the whole URL — and the URL never reaches the text (`docs/links.md`
+    // *Labels*).
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let base = Style::new().fg(crate::ui::theme::ai_color());
+    let segs = inline_spans(&parse_inline(&format!("Source: [FIDE]({url})")), base);
+    assert_eq!(joined(&segs), "Source: FIDE");
+    assert_eq!(
+        linked_segments(&segs),
+        vec![("FIDE".to_string(), url.to_string())],
+        "exactly the label opens the URL: {segs:?}"
     );
+    let (_, label) = segs.iter().find(|(t, _)| t == "FIDE").expect("the label");
+    assert!(dressed(label), "the label is highlighted: {label:?}");
+    let (_, prose) = segs
+        .iter()
+        .find(|(t, _)| t == "Source: ")
+        .expect("the prose");
+    assert_eq!(*prose, base, "the prose before it is untouched");
+}
+
+#[test]
+fn with_targets_shown_a_web_link_reads_label_then_url() {
+    // Where a click may open nothing — and in a plain-text export — the URL
+    // stays in the text after its label, exactly as it always rendered:
+    // the label in its own dress, the URL in the link dress, both carrying
+    // the target, the parens between them plain prose.
+    let segs = with_link_targets(LinkTargets::Shown, || {
+        inline_spans(
+            &parse_inline("see [docs](https://x.com/d) ok"),
+            Style::default(),
+        )
+    });
+    assert_eq!(joined(&segs), "see docs (https://x.com/d) ok");
     let linked = linked_segments(&segs);
     assert!(
         linked.contains(&("docs".to_string(), "https://x.com/d".to_string())),
@@ -61,10 +104,8 @@ fn a_markdown_link_marks_its_text_and_shown_url() {
         linked.contains(&("https://x.com/d".to_string(), "https://x.com/d".to_string())),
         "the shown URL is clickable: {linked:?}"
     );
-    // The visible rendering is unchanged: text, then ` (url)`.
-    let joined: String = segs.iter().map(|(t, _)| t.as_str()).collect();
-    assert_eq!(joined, "see docs (https://x.com/d) ok");
-    // The decoration parens stay prose — only the URL inside them links.
+    let (_, label) = segs.iter().find(|(t, _)| t == "docs").expect("the label");
+    assert!(!dressed(label), "the label keeps its own dress: {label:?}");
     for (text, style) in &segs {
         if text == " (" || text == ")" {
             assert_eq!(style_link(style), None, "parens are not a link: {text:?}");
@@ -78,16 +119,192 @@ fn nested_emphasis_inside_a_link_text_keeps_the_target() {
         &parse_inline("[**bold** docs](https://x.com/n)"),
         Style::default(),
     );
+    assert_eq!(joined(&segs), "bold docs");
     let bold = segs
         .iter()
         .find(|(t, _)| t == "bold")
         .expect("the bold text segment");
     assert!(bold.1.add_modifier.contains(Modifier::BOLD), "style kept");
+    assert!(dressed(&bold.1), "and dressed as the link: {:?}", bold.1);
     assert_eq!(
         style_link(&bold.1).as_deref(),
         Some("https://x.com/n"),
         "the nested text still carries the target"
     );
+    let (_, plain) = segs.iter().find(|(t, _)| t == " docs").expect("the rest");
+    assert!(dressed(plain), "the rest of the label too: {plain:?}");
+    assert_eq!(style_link(plain).as_deref(), Some("https://x.com/n"));
+}
+
+#[test]
+fn a_code_span_in_a_web_label_takes_the_link_colour() {
+    // A label is the link now, so it reads as one — a code span inside it
+    // trades its code colour for the link's, keeping nothing that would
+    // make one link look like two things.
+    let segs = inline_spans(
+        &parse_inline("[`cargo test`](https://doc.rust-lang.org/cargo/)"),
+        Style::default(),
+    );
+    assert_eq!(joined(&segs), "cargo test");
+    for (text, style) in &segs {
+        assert!(dressed(style), "dressed: {text:?} {style:?}");
+        assert_eq!(
+            style_link(style).as_deref(),
+            Some("https://doc.rust-lang.org/cargo/")
+        );
+    }
+}
+
+#[test]
+fn a_multi_word_label_is_one_unbroken_link_on_every_row() {
+    // The spaces between a label's words belong to the link — underlined
+    // and carrying the target like the words — so the label reads, hovers
+    // and clicks as one link rather than a run of separate ones. The space
+    // a row breaks on is dropped as ever, and the spaces beside the link
+    // stay prose.
+    let url = "https://x.com/a";
+    let segs = inline_spans(
+        &parse_inline(&format!("see [the whole label]({url}) ok")),
+        Style::default(),
+    );
+    let wide = wrap_inline(&segs, 80);
+    assert_eq!(wide.len(), 1);
+    let linked: Vec<_> = wide[0]
+        .iter()
+        .filter(|s| style_link(&s.style).is_some())
+        .collect();
+    assert_eq!(linked.len(), 1, "one link run: {:?}", wide[0]);
+    assert_eq!(linked[0].content, "the whole label");
+    assert!(dressed(&linked[0].style));
+    for span in &wide[0] {
+        if style_link(&span.style).is_none() {
+            assert!(!dressed(&span.style), "prose beside it: {span:?}");
+        }
+    }
+    // At 12 columns the label breaks after `the`: its second row is the
+    // rest of it, still one run, with no space left dangling at either edge.
+    let narrow = wrap_inline(&segs, 12);
+    let texts: Vec<String> = narrow
+        .iter()
+        .map(|row| row.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert_eq!(texts, ["see the", "whole label", "ok"]);
+    assert_eq!(narrow[1].len(), 1, "one span: {:?}", narrow[1]);
+    assert_eq!(style_link(&narrow[1][0].style).as_deref(), Some(url));
+}
+
+#[test]
+fn every_wrapped_piece_of_a_label_opens_the_whole_url() {
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let segs = inline_spans(
+        &parse_inline(&format!("Source: [the FIDE announcement]({url}) today")),
+        Style::default(),
+    );
+    for width in [4, 9, 16, 80] {
+        let mut label = String::new();
+        for span in wrap_inline(&segs, width).iter().flatten() {
+            assert!(
+                !span.content.contains("https"),
+                "the URL never reaches the text at {width}: {span:?}"
+            );
+            if let Some(target) = style_link(&span.style) {
+                assert_eq!(target.as_ref(), url, "at {width}");
+                label.push_str(&span.content);
+            }
+        }
+        assert_eq!(
+            label.replace(' ', ""),
+            "theFIDEannouncement",
+            "the label's words, at {width}"
+        );
+    }
+}
+
+#[test]
+fn a_blank_label_shows_its_url_as_the_link() {
+    // Nothing to click would be left, so the URL is the label.
+    for source in [
+        "[](https://x.com/d)",
+        "[ ](https://x.com/d)",
+        "[\u{200d}](https://x.com/d)",
+    ] {
+        for targets in [LinkTargets::Hidden, LinkTargets::Shown] {
+            let segs = with_link_targets(targets, || {
+                inline_spans(&parse_inline(source), Style::default())
+            });
+            let visible: Vec<_> = segs.iter().filter(|(t, _)| !t.trim().is_empty()).collect();
+            assert_eq!(visible.len(), 1, "{source:?} {targets:?}: {segs:?}");
+            let (text, style) = visible[0];
+            assert_eq!(text, "https://x.com/d", "{source:?} {targets:?}");
+            assert!(dressed(style), "{source:?} {targets:?}");
+            assert_eq!(style_link(style).as_deref(), Some("https://x.com/d"));
+        }
+    }
+}
+
+#[test]
+fn a_label_that_is_its_target_is_shown_once() {
+    // `[https://x.com/d](https://x.com/d)` used to read the URL twice; an
+    // address under its own `mailto:` too.
+    for targets in [LinkTargets::Hidden, LinkTargets::Shown] {
+        for (source, shown, target) in [
+            (
+                "[https://x.com/d](https://x.com/d)",
+                "https://x.com/d",
+                "https://x.com/d",
+            ),
+            ("[me@x.com](mailto:me@x.com)", "me@x.com", "mailto:me@x.com"),
+            ("[AGENTS.md](AGENTS.md)", "AGENTS.md", "AGENTS.md"),
+        ] {
+            let segs = with_link_targets(targets, || {
+                inline_spans(&parse_inline(source), Style::default())
+            });
+            assert_eq!(joined(&segs), shown, "{source:?} {targets:?}");
+            for (text, style) in &segs {
+                assert_eq!(style_link(style).as_deref(), Some(target), "{text:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_target_its_label_cannot_stand_for_stays_in_the_text() {
+    // A non-web target is the information itself — no terminal opens a
+    // path or a `mailto:` from a label — and a label spelling one URL over
+    // a link to another would pass for its target: each keeps the
+    // `label (target)` shape whatever the terminal, the target dressed and
+    // marked, the parens prose.
+    for (source, shown, target) in [
+        (
+            "[mail me](mailto:me@x.com)",
+            "mail me (mailto:me@x.com)",
+            "mailto:me@x.com",
+        ),
+        (
+            "[the guide](docs/guide.md)",
+            "the guide (docs/guide.md)",
+            "docs/guide.md",
+        ),
+        (
+            "[https://shown.example](https://target.example/p)",
+            "https://shown.example (https://target.example/p)",
+            "https://target.example/p",
+        ),
+    ] {
+        let segs = inline_spans(&parse_inline(source), Style::default());
+        assert_eq!(joined(&segs), shown, "{source:?}");
+        let (_, url_style) = segs
+            .iter()
+            .find(|(t, _)| t == target)
+            .unwrap_or_else(|| panic!("the shown target of {source:?}: {segs:?}"));
+        assert!(dressed(url_style), "{source:?}");
+        assert_eq!(style_link(url_style).as_deref(), Some(target));
+        for (text, style) in &segs {
+            if text.contains(['(', ')']) && text != target {
+                assert_eq!(style_link(style), None, "parens are prose: {text:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -194,9 +411,12 @@ fn a_markdown_targets_decoration_parens_stay_prose() {
     // click, which only the *marked* run carries, opened the URL without
     // them. They are decoration the renderer adds, not link text: prose
     // dress, no carrier. A bare URL in prose parens — `(https://x.com/y)` —
-    // already read that way, so this is also what makes the two agree.
+    // already read that way, so this is also what makes the two agree. A
+    // web target shows in parens only where its URL stays in the text.
     let base = Style::new().fg(crate::ui::theme::ai_color());
-    let segs = inline_spans(&parse_inline("see [docs](https://x.com/d) ok"), base);
+    let segs = with_link_targets(LinkTargets::Shown, || {
+        inline_spans(&parse_inline("see [docs](https://x.com/d) ok"), base)
+    });
     let joined: String = segs.iter().map(|(t, _)| t.as_str()).collect();
     assert_eq!(joined, "see docs (https://x.com/d) ok", "text unchanged");
     for (text, style) in &segs {

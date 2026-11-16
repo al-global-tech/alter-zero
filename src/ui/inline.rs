@@ -2,21 +2,21 @@
 //! and emphasis turned into styled [`Span`]s, and the word-wrap that keeps those
 //! spans intact across a row boundary. See `docs/markdown.md`.
 
-use crate::links;
+use crate::links::{self, LinkTargets};
 
 use super::theme::*;
 use super::wrap::cols;
 use super::*;
 
 /// Flatten a parsed inline tree ([`markdown::parse_inline`]) into styled text
-/// segments under `base`. Emphasis adds a modifier, `code` a colour, a link its
-/// text plus a ` (url)` suffix, an image its alt text. Nesting composes styles.
-/// URLs — a `[text](url)` target and every bare `http(s)://…` in plain text —
-/// additionally carry the link **carrier** ([`links::linked`]), so each
-/// wrapped fragment of a URL still opens the whole target at the paint
-/// boundary (`docs/links.md`). Code URLs carry targets too, without changing
-/// their literal text or code styling; the suffix's own `(`/`)` stay prose —
-/// only the target between them is dressed and marked as a link.
+/// segments under `base`. Emphasis adds a modifier, `code` a colour, a link
+/// its label ([`push_link`] — alone where it stands for a web page, else
+/// followed by a ` (url)` suffix), an image its alt text. Nesting composes
+/// styles. Links — a `[text](url)` and every bare `http(s)://…` in plain
+/// text — additionally carry the link **carrier** ([`links::linked`]), so
+/// each wrapped fragment still opens the whole target at the paint boundary
+/// (`docs/links.md`). Code URLs carry targets too, without changing their
+/// literal text or code styling.
 pub(super) fn inline_spans(nodes: &[markdown::Inline], base: Style) -> Vec<(String, Style)> {
     let mut out = Vec::new();
     for node in nodes {
@@ -40,40 +40,73 @@ pub(super) fn inline_spans(nodes: &[markdown::Inline], base: Style) -> Vec<(Stri
                     base.fg(inline_code_color()),
                 )]));
             }
-            markdown::Inline::Link { text, url } => {
-                // The text keeps its own dress and gains the target; the
-                // ` (url)` suffix splits so exactly the URL carries it. The
-                // parens are decoration this renderer adds, not link text —
-                // they take neither the link dress nor the carrier, so what
-                // the eye reads as the link is exactly what a click opens
-                // (`docs/links.md` *The decoration parens*).
-                out.extend(
-                    inline_spans(text, base)
-                        .into_iter()
-                        .map(|(t, s)| (t, links::linked(s, url))),
-                );
-                let url_style = base.fg(link_url_color()).add_modifier(Modifier::UNDERLINED);
-                out.push((" (".to_string(), base));
-                out.push((url.clone(), links::linked(url_style, url)));
-                out.push((")".to_string(), base));
-            }
+            markdown::Inline::Link { text, url } => push_link(text, url, base, &mut out),
             markdown::Inline::Image { alt } => out.push((alt.clone(), base)),
             markdown::Inline::Url { text, target } => {
                 // An autolink shows its bare URL (the `<>` dropped) in the
                 // link dress, carrying its target like a bare URL in prose.
-                let style = base.fg(link_url_color()).add_modifier(Modifier::UNDERLINED);
-                out.push((text.clone(), links::linked(style, target)));
+                out.push((text.clone(), links::linked(link_dress(base), target)));
             }
         }
     }
     out
 }
 
+/// The link dress over `style`: [`link_url_color`], underlined, the rest of
+/// it — bold, italic, strike — kept. A bare URL, an autolink, a shown target
+/// and a label standing for its link all wear it.
+fn link_dress(style: Style) -> Style {
+    style
+        .fg(link_url_color())
+        .add_modifier(Modifier::UNDERLINED)
+}
+
+/// Append a markdown link `[label](url)` under `base` (`docs/links.md`
+/// *Labels*). The target is interned once ([`links::carrier`]) and every
+/// piece showing it carries it, so each wrapped fragment opens the whole URL:
+///
+/// - a web page its label can stand for ([`links::can_hide_target`]), where
+///   [`links::link_targets`] hides targets: the **label alone**, every piece
+///   in the link dress — a code span's colour traded for the link's, its
+///   bold or italic kept — the URL never reaching the text;
+/// - a **blank** label (`[](url)`): the URL itself in the link dress, since
+///   nothing else would be there to click;
+/// - otherwise **`label (url)`**: the label in its own dress, then the URL in
+///   the link dress between parens that stay prose — decoration this renderer
+///   adds, not link text, so what reads as the link is exactly what a click
+///   opens (*The decoration parens*). A label that already *is* its target
+///   (`[x.md](x.md)`, an address under its own `mailto:`) says it once.
+fn push_link(label: &[markdown::Inline], url: &str, base: Style, out: &mut Vec<(String, Style)>) {
+    let carrier = links::carrier(url);
+    let dressed = |style: Style| links::carry(link_dress(style), carrier);
+    let label = inline_spans(label, base);
+    let text: String = label.iter().map(|(t, _)| t.as_str()).collect();
+    let text = text.trim();
+    if cols(text) == 0 {
+        out.push((url.to_string(), dressed(base)));
+        return;
+    }
+    if links::link_targets() == LinkTargets::Hidden && links::can_hide_target(url, text) {
+        out.extend(label.into_iter().map(|(t, s)| (t, dressed(s))));
+        return;
+    }
+    let repeats = text == url || url.strip_prefix("mailto:") == Some(text);
+    out.extend(
+        label
+            .into_iter()
+            .map(|(t, s)| (t, links::carry(s, carrier))),
+    );
+    if !repeats {
+        out.push((" (".to_string(), base));
+        out.push((url.to_string(), dressed(base)));
+        out.push((")".to_string(), base));
+    }
+}
+
 /// Append a plain-text node's segments under `base`, autolinking bare URLs
-/// (`docs/links.md`): each detected URL takes the markdown-target dress —
-/// [`link_url_color`] + underline, a URL is a URL — plus the carrier that
-/// keeps every wrapped fragment opening the whole target; the prose around it
-/// is untouched.
+/// (`docs/links.md`): each detected URL takes the link dress ([`link_dress`]
+/// — a URL is a URL) plus the carrier that keeps every wrapped fragment
+/// opening the whole target; the prose around it is untouched.
 fn autolink_text(text: &str, base: Style, out: &mut Vec<(String, Style)>) {
     let mut at = 0;
     for range in links::find_urls(text) {
@@ -81,8 +114,7 @@ fn autolink_text(text: &str, base: Style, out: &mut Vec<(String, Style)>) {
             out.push((text[at..range.start].to_string(), base));
         }
         let url = &text[range.clone()];
-        let style = base.fg(link_url_color()).add_modifier(Modifier::UNDERLINED);
-        out.push((url.to_string(), links::linked(style, url)));
+        out.push((url.to_string(), links::linked(link_dress(base), url)));
         at = range.end;
     }
     if at < text.len() {
@@ -101,8 +133,9 @@ pub(super) fn linkify_code_segments(segments: Vec<(String, Style)>) -> Vec<(Stri
 /// boundary rules. Detection sees the whole line, not individual
 /// syntax-highlighted segments: a highlighter can split a URL at `://`,
 /// punctuation, or query parameters. Every intersecting piece carries the full
-/// target before a wrapper breaks it into display rows. Segments must belong to
-/// one source line; separate lines are never joined.
+/// target before a wrapper breaks it into display rows — interned once per URL
+/// ([`links::carrier`]), however many pieces the highlighter cut it into.
+/// Segments must belong to one source line; separate lines are never joined.
 fn linkify_with(
     segments: Vec<(String, Style)>,
     detect: fn(&str) -> Vec<std::ops::Range<usize>>,
@@ -112,7 +145,13 @@ fn linkify_with(
     if ranges.is_empty() {
         return segments;
     }
-    let mut ranges = ranges.into_iter().peekable();
+    let mut ranges = ranges
+        .into_iter()
+        .map(|range| {
+            let carrier = links::carrier(&text[range.clone()]);
+            (range, carrier)
+        })
+        .peekable();
     let mut out = Vec::with_capacity(segments.len());
     let mut offset = 0;
     for (content, style) in segments {
@@ -122,7 +161,7 @@ fn linkify_with(
         }
         let end = offset + content.len();
         let mut at = offset;
-        while let Some(range) = ranges.peek() {
+        while let Some((range, carrier)) = ranges.peek() {
             if range.start >= end {
                 break;
             }
@@ -131,10 +170,7 @@ fn linkify_with(
                 out.push((text[at..start].to_string(), style));
             }
             let stop = range.end.min(end);
-            out.push((
-                text[start..stop].to_string(),
-                links::linked(style, &text[range.clone()]),
-            ));
+            out.push((text[start..stop].to_string(), links::carry(style, *carrier)));
             at = stop;
             if range.end <= end {
                 ranges.next();
@@ -170,7 +206,7 @@ pub(super) fn wrap_inline_hanging(
     first: u16,
     rest: u16,
 ) -> Vec<Vec<Span<'static>>> {
-    let words = tokenize_words(segments);
+    let words = tokenize_spaced(segments);
     let to_spans = |rows: Vec<Vec<(String, Style)>>| -> Vec<Vec<Span<'static>>> {
         rows.into_iter()
             .map(|r| r.into_iter().map(|(t, s)| Span::styled(t, s)).collect())
@@ -179,9 +215,9 @@ pub(super) fn wrap_inline_hanging(
     if first == 0 || rest == 0 {
         // No wrapping: one row, words rejoined by single spaces.
         let mut row: Vec<(String, Style)> = Vec::new();
-        for (i, word) in words.iter().enumerate() {
+        for (i, (space, word)) in words.iter().enumerate() {
             if i > 0 {
-                push_piece(&mut row, " ", Style::default());
+                push_piece(&mut row, " ", *space);
             }
             for (t, s) in word {
                 push_piece(&mut row, t, *s);
@@ -193,7 +229,7 @@ pub(super) fn wrap_inline_hanging(
     let mut rows: Vec<Vec<(String, Style)>> = Vec::new();
     let mut row: Vec<(String, Style)> = Vec::new();
     let mut row_w = 0usize;
-    for word in &words {
+    for (space, word) in &words {
         // The row being filled is the first one until one has been pushed.
         let width = if rows.is_empty() { first } else { rest };
         let ww: usize = word.iter().map(|(t, _)| cols(t)).sum();
@@ -224,7 +260,7 @@ pub(super) fn wrap_inline_hanging(
             rows.push(std::mem::take(&mut row));
             row_w = 0;
         } else if row_w > 0 {
-            push_piece(&mut row, " ", Style::default());
+            push_piece(&mut row, " ", *space);
             row_w += 1;
         }
         for (t, s) in word {
@@ -242,10 +278,30 @@ pub(super) fn wrap_inline_hanging(
 /// (`Vec<(text, style)>`) that may cross piece/style boundaries — dropping the
 /// whitespace between them ([`wrap_inline`] re-inserts single spaces).
 pub(super) fn tokenize_words(segments: &[(String, Style)]) -> Vec<Vec<(String, Style)>> {
-    let mut words: Vec<Vec<(String, Style)>> = Vec::new();
+    tokenize_spaced(segments)
+        .into_iter()
+        .map(|(_, word)| word)
+        .collect()
+}
+
+/// [`tokenize_words`], each word paired with the style of the single space
+/// [`wrap_inline`] sets before it when the two share a row. That is the
+/// default style, as it always was — except where the whitespace between the
+/// words is part of a **link**, every character of it carrying one link's
+/// carrier: the spaces inside a multi-word label keep the label's style, so
+/// the label reads, hovers and clicks as one unbroken link rather than a run
+/// of separately underlined words (`docs/links.md` *Labels*). A space a row
+/// breaks on is dropped either way.
+fn tokenize_spaced(segments: &[(String, Style)]) -> Vec<(Style, Vec<(String, Style)>)> {
+    let mut words = Vec::new();
     let mut word: Vec<(String, Style)> = Vec::new();
     let mut piece = String::new();
     let mut piece_style = Style::default();
+    // The space before the word being built, and the whitespace run since
+    // the last word: `None` before any, `Some(Some(style))` while every
+    // character of it shares one style, `Some(None)` once two differ.
+    let mut space = Style::default();
+    let mut gap: Option<Option<Style>> = None;
     for (text, style) in segments {
         for ch in text.chars() {
             if ch.is_whitespace() {
@@ -253,9 +309,25 @@ pub(super) fn tokenize_words(segments: &[(String, Style)]) -> Vec<Vec<(String, S
                     word.push((std::mem::take(&mut piece), piece_style));
                 }
                 if !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
+                    words.push((space, std::mem::take(&mut word)));
                 }
+                gap = match gap {
+                    None => Some(Some(*style)),
+                    Some(Some(run)) if run == *style => Some(Some(run)),
+                    Some(_) => Some(None),
+                };
             } else {
+                if word.is_empty() && piece.is_empty() {
+                    // A word opens: the whitespace before it picks its space.
+                    space = match gap.take() {
+                        Some(Some(run))
+                            if run.underline_color.and_then(links::carrier_id).is_some() =>
+                        {
+                            run
+                        }
+                        _ => Style::default(),
+                    };
+                }
                 if !piece.is_empty() && *style != piece_style {
                     word.push((std::mem::take(&mut piece), piece_style));
                 }
@@ -268,7 +340,7 @@ pub(super) fn tokenize_words(segments: &[(String, Style)]) -> Vec<Vec<(String, S
         word.push((piece, piece_style));
     }
     if !word.is_empty() {
-        words.push(word);
+        words.push((space, word));
     }
     words
 }

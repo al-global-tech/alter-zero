@@ -341,9 +341,11 @@ into prose) — is withheld from scrollback until its line settles
 **In — inline markdown.** `markdown::parse_inline` turns a prose line into a tree
 of `Inline` nodes (`Text`, `Bold`, `Italic`, `Strike`, `Code`, `Link`, `Image`,
 `Url` — nesting composes, e.g. `**bold _and italic_**`); `ui::inline_spans` maps
-each to a `Style` (emphasis is modifier-only; code is cyan; a link shows its
-text then a blue underlined ` (url)`; an autolink shows its bare URL in the
-link dress; an image renders its alt), and `ui::wrap_inline` word-wraps the
+each to a `Style` (emphasis is modifier-only; code is cyan; a web link shows
+its label alone, blue and underlined, where the terminal opens links, and
+its text then a blue underlined ` (url)` elsewhere — `docs/links.md`
+*Labels*; an autolink shows its bare URL in the link dress; an image renders
+its alt), and `ui::wrap_inline` word-wraps the
 styled segments **span-preserving** (a bold run keeps its style across a wrap
 boundary; a word split by emphasis — `un**bold**` — stays one word).
 

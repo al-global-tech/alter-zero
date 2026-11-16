@@ -1079,7 +1079,15 @@ behind whatever short form the row shows, stamped before the wrap so any
 fragment opens the whole file, while the `(`/`)` and the `⎿ Wrote … to
 {path}` corner row beneath stay plain — the rule a `[text](url)` suffix's own
 ` (`/`)` follow too, keeping the prose dress rather than the target's blue +
-underline, so the styled run and the clickable run are one run: the pure
+underline, so the styled run and the clickable run are one run; and where the
+terminal is known to open links (`links::LinkTargets::detect`, a thread-local
+render policy the boundary sets once at bootstrap, the theme's pattern) a web
+link drops that suffix and shows **its label alone** in the link dress, its
+spaces included, every piece opening the whole URL — `label (url)` kept for a
+`mailto:`/path target, a label naming another URL, an unrecognised terminal or
+a multiplexer, `ALTER_ZERO_HYPERLINKS` truthy forcing labels and falsy keeping
+URLs, and `/export` always spelling the URL out (`docs/links.md` *Labels*,
+`smoke.sh` Phase 157): the pure
 `links` module detects/interns
 and stamps the id into `Style::underline_color`, `ui::inline` marks prose and
 code (a code URL gaining only the invisible target, never the link dress),

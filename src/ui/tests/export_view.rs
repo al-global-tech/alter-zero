@@ -300,6 +300,39 @@ fn export_lines(app: &App, width: u16) -> Vec<String> {
 }
 
 #[test]
+fn export_text_keeps_the_url_a_link_label_stands_for_on_screen() {
+    // On a terminal that opens links a web link shows its label alone, the
+    // URL riding the label's hyperlink (`docs/links.md` *Labels*). Plain
+    // text carries no hyperlink, so the export spells the URL out after the
+    // label — a file that read `Source: FIDE` would have lost the source.
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let mut app = App::new();
+    app.record_user_message("where is it?");
+    app.begin_stream();
+    app.push_chunk(&format!("Source: [FIDE]({url})"));
+    app.finish_stream();
+    let on_screen: String = transcript_lines(&app, 200)
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(on_screen.contains("Source: FIDE"), "{on_screen}");
+    assert!(!on_screen.contains(url), "the screen shows the label alone");
+    let lines = export_lines(&app, 200);
+    assert!(
+        lines
+            .iter()
+            .any(|t| t == &format!("● Source: FIDE ({url})")),
+        "{lines:?}"
+    );
+    // …and exporting leaves the screen's own policy where it was.
+    assert_eq!(
+        crate::links::link_targets(),
+        crate::links::LinkTargets::Hidden
+    );
+}
+
+#[test]
 fn export_text_is_the_transcript_as_plain_text_in_order() {
     // What Ctrl+O shows, as text: every message and every tool call's FULL
     // output, in the order they happened — the styles dropped, nothing else.

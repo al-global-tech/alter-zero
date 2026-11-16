@@ -44,18 +44,42 @@ fn assistant_inline_emphasis_styles_spans() {
 }
 
 #[test]
-fn assistant_inline_link_shows_text_then_url() {
-    let joined: String = message_lines(Role::Assistant, "see [docs](https://x.com) ok", 80)
+fn assistant_inline_link_shows_its_label_and_hides_the_url() {
+    let lines = message_lines(Role::Assistant, "see [docs](https://x.com) ok", 80);
+    let joined: String = lines
         .iter()
         .flat_map(|l| l.spans.iter())
         .map(|s| s.content.to_string())
         .collect();
-    assert!(joined.contains("docs"), "link text kept: {joined:?}");
-    assert!(joined.contains("(https://x.com)"), "url shown: {joined:?}");
+    assert!(joined.contains("see docs ok"), "label kept: {joined:?}");
+    assert!(!joined.contains("https://x.com"), "url hidden: {joined:?}");
     assert!(
         !joined.contains("[docs]"),
         "raw link syntax gone: {joined:?}"
     );
+    let label = lines
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .find(|s| s.content == "docs")
+        .expect("the label span");
+    assert_eq!(
+        crate::links::style_link(&label.style).as_deref(),
+        Some("https://x.com"),
+        "the label opens the URL"
+    );
+}
+
+#[test]
+fn assistant_inline_link_shows_text_then_url_where_targets_show() {
+    let joined: String = crate::links::with_link_targets(crate::links::LinkTargets::Shown, || {
+        message_lines(Role::Assistant, "see [docs](https://x.com) ok", 80)
+    })
+    .iter()
+    .flat_map(|l| l.spans.iter())
+    .map(|s| s.content.to_string())
+    .collect();
+    assert!(joined.contains("docs"), "link text kept: {joined:?}");
+    assert!(joined.contains("(https://x.com)"), "url shown: {joined:?}");
 }
 
 #[test]
@@ -1115,12 +1139,13 @@ fn selecting_highlights_the_whole_row_in_one_consistent_colour() {
 
 #[test]
 fn a_code_labelled_link_marks_only_the_two_names() {
-    // The reported render: `` "[`AGENTS.md`](AGENTS.md)" `` shows
-    // `"AGENTS.md (AGENTS.md)"` — the label keeps its inline-code colour, the
-    // shown target the link dress, and the quotes and parens around them stay
-    // plain prose. Both names carry the verbatim target; nothing else does,
-    // at every width, the hard-breaking one included.
-    let source = "\"[`AGENTS.md`](AGENTS.md)\"";
+    // `` "[`AGENTS.md`](docs/AGENTS.md)" `` shows
+    // `"AGENTS.md (docs/AGENTS.md)"` — a path no terminal opens from a label
+    // keeps its target in the text: the label keeps its inline-code colour,
+    // the shown target the link dress, and the quotes and parens around them
+    // stay plain prose. Both names carry the verbatim target; nothing else
+    // does, at every width, the hard-breaking one included.
+    let source = "\"[`AGENTS.md`](docs/AGENTS.md)\"";
     for width in [8, 26, 80] {
         let lines = message_lines(Role::Assistant, source, width);
         let spans: Vec<_> = lines.iter().flat_map(|line| &line.spans).collect();
@@ -1128,7 +1153,7 @@ fn a_code_labelled_link_marks_only_the_two_names() {
         let mut parens = String::new();
         for span in &spans {
             if let Some(target) = crate::links::style_link(&span.style) {
-                assert_eq!(target.as_ref(), "AGENTS.md", "at width {width}");
+                assert_eq!(target.as_ref(), "docs/AGENTS.md", "at width {width}");
                 linked.push_str(&span.content);
             }
             if span.content.contains(['(', ')']) {
@@ -1136,7 +1161,10 @@ fn a_code_labelled_link_marks_only_the_two_names() {
                 assert_eq!(span.style, Style::default(), "prose at {width}: {span:?}");
             }
         }
-        assert_eq!(linked, "AGENTS.mdAGENTS.md", "both names link at {width}");
+        assert_eq!(
+            linked, "AGENTS.mddocs/AGENTS.md",
+            "both names link at {width}"
+        );
         assert_eq!(parens, "()", "exactly one pair of parens at {width}");
         // The label keeps its own inline-code dress — a hard break splits it
         // into fragments, so read the colour off the run, not one span.
@@ -1150,16 +1178,31 @@ fn a_code_labelled_link_marks_only_the_two_names() {
             "the code label at {width}: {spans:?}"
         );
     }
-    // Wide enough not to hard-break, the row reads exactly as before the
-    // parens lost the link dress — this fix moves no character.
+    // Wide enough not to hard-break, the row reads label then target.
     let joined: String = message_lines(Role::Assistant, source, 80)
         .iter()
         .flat_map(|line| &line.spans)
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        joined.ends_with("\"AGENTS.md (AGENTS.md)\""),
-        "visible text unchanged: {joined:?}"
+        joined.ends_with("\"AGENTS.md (docs/AGENTS.md)\""),
+        "label then target: {joined:?}"
+    );
+    // A label that IS its target says it once — the reported
+    // `"AGENTS.md (AGENTS.md)"` — still in its code colour, still carrying
+    // the verbatim target.
+    let same = message_lines(Role::Assistant, "\"[`AGENTS.md`](AGENTS.md)\"", 80);
+    let spans: Vec<_> = same.iter().flat_map(|line| &line.spans).collect();
+    let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(joined.ends_with("\"AGENTS.md\""), "said once: {joined:?}");
+    let label = spans
+        .iter()
+        .find(|s| s.content == "AGENTS.md")
+        .expect("the label span");
+    assert_eq!(label.style.fg, Some(inline_code_color()));
+    assert_eq!(
+        crate::links::style_link(&label.style).as_deref(),
+        Some("AGENTS.md")
     );
 }
 

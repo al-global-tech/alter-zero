@@ -12,7 +12,8 @@
 //! [`export_text`] is the other half: the transcript **on screen** — the
 //! Ctrl+O view's own rows, built by the same walk — as plain text, at the
 //! width it is asked for. The styles are dropped and nothing else is
-//! touched, so a file reads exactly as the terminal did.
+//! touched, so a file reads as the terminal did — save that a link's URL,
+//! which a label carries on screen as a hyperlink, is spelled out after it.
 
 use super::model_view::{model_placeholder_row, model_rule, model_wrapped_rows};
 use super::theme::*;
@@ -21,6 +22,7 @@ use super::wrap::{clamp_spans, cols, ellipsize};
 use super::*;
 
 use crate::app::ExportTarget;
+use crate::links::{self, LinkTargets};
 
 /// The title row: `Export conversation`, in the pages' title dress
 /// ([`page_title_line`](super::header::page_title_line)).
@@ -171,10 +173,14 @@ pub fn render_export_picker(area: Rect, buf: &mut Buffer, app: &App) {
 /// stamp, the banner's padded rows); trailing blank rows go and the text
 /// closes on exactly one newline. The command never exports an empty
 /// conversation, so the pager's `Nothing here yet.` placeholder is never
-/// reached.
+/// reached. Plain text holds no hyperlink, so a link the screen shows by its
+/// label alone is rendered with its URL after it, `label (url)`
+/// (`docs/links.md` *Labels*).
 #[must_use]
 pub fn export_text(app: &App, width: u16) -> String {
-    let lines = agent_transcript_lines(app, width).unwrap_or_else(|| transcript_lines(app, width));
+    let lines = links::with_link_targets(LinkTargets::Shown, || {
+        agent_transcript_lines(app, width).unwrap_or_else(|| transcript_lines(app, width))
+    });
     let mut rows: Vec<String> = lines
         .iter()
         .map(|line| {

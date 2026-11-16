@@ -31,30 +31,133 @@ terminals that don't simply consume the sequence (ECMA-48 OSC), so the screen
 is byte-for-byte what it was — the wrap, the styling, and the old
 auto-detection behaviour are all untouched there.
 
-Markdown links get the same treatment for free: `[text](url)` renders
-`text (url)` exactly as before, but both the text and the shown URL now carry
-the real target.
+Markdown links carry the same target on every piece they show — and, on a
+terminal known to open them, a web link shows **its label alone**, the URL
+riding the label's hyperlink instead of the text (*Labels* below).
 
 ### The decoration parens
 
-The ` (` and `)` around that shown target are **decoration this renderer
-adds** — they are in neither the source line nor the URL — so they wear the
-surrounding prose's dress and carry no target. They used to take the link's
-own blue + underline, which read as one continuous link out to the closing
-paren while a click, which only the *marked* run carries, opened the URL
-without them: the reported bug. Giving them back to the prose is also what
-makes the shapes agree — a bare URL that prose happens to wrap in parens
+Where a link keeps its target in the text, as `label (url)`, the ` (` and
+`)` around that shown target are **decoration this renderer adds** — they
+are in neither the source line nor the URL — so they wear the surrounding
+prose's dress and carry no target. They used to take the link's own blue +
+underline, which read as one continuous link out to the closing paren while
+a click, which only the *marked* run carries, opened the URL without them:
+the reported bug. Giving them back to the prose is also what makes the
+shapes agree — a bare URL that prose happens to wrap in parens
 (`(see https://x.com/y)`) always read that way, since `find_urls` hands the
 `)` back under its unbalanced-closer rule, and a `● Read({path})` header's
 parens have always stayed plain.
 
-So `` [`AGENTS.md`](AGENTS.md) `` shows `AGENTS.md (AGENTS.md)`: the label in
-the inline-code colour, the shown target in link blue + underline, the parens
-(and any quotes around the whole thing) in the reply's own prose colour, and
-exactly those two names carrying the verbatim `AGENTS.md` target. A relative
-target rides the OSC 8 escape as authored — only the file tool header
-resolves a path to an absolute `file://` URI (`links::file_url`), since
-only it is handed the session's cwd policy.
+So `` [`AGENTS.md`](docs/AGENTS.md) `` shows `AGENTS.md (docs/AGENTS.md)`:
+the label in the inline-code colour, the shown target in link blue +
+underline, the parens (and any quotes around the whole thing) in the reply's
+own prose colour, and exactly those two names carrying the verbatim
+`docs/AGENTS.md` target. A relative target rides the OSC 8 escape as
+authored — only the file tool header resolves a path to an absolute
+`file://` URI (`links::file_url`), since only it is handed the session's cwd
+policy.
+
+## Labels — a web link reads as its label
+
+`Source: [FIDE](https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/)`
+used to read
+`Source: FIDE (https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/)`:
+seventy columns of URL spelled out beside a label that already opened it,
+wrapping across rows, widening table columns, burying the sentence. Where
+the terminal opens OSC 8 links, a web link now shows its **label alone**:
+
+```
+  Source: FIDE
+```
+
+`FIDE` wears the link dress — the theme's link colour, underlined, over
+whatever bold or italic the label had; a code span in a label trades its
+code colour for the link's, so one link reads as one thing — and every cell
+of it carries the whole URL, so a click on any piece of it, on any wrapped
+row, opens the page. The spaces between a multi-word label's words belong to
+the link too: the wrap re-inserts the space between two words, and where the
+source whitespace carried a link (`ui::inline`'s `tokenize_spaced`) that
+space takes the label's style, so `[the FIDE announcement](…)` underlines,
+hovers and clicks as one run rather than three separate words.
+
+### When the URL stays in the text
+
+Hiding a URL is only safe where a click opens it — a label hiding the only
+usable address is worse than a long line. So the label stands alone only
+when all of these hold, and `label (url)` — exactly the old rendering, parens
+and dress included — is shown otherwise:
+
+- **The target is a web page** (`links::can_hide_target`): one whole
+  `http`/`https` URL with a host. A `mailto:` address, a relative path, a
+  `file://` path or an anchor is the information itself, and no terminal
+  opens a path from a label, so it stays in the text.
+- **The label names no other URL.**
+  `[https://shown.example](https://target.example/p)` shows both: a label
+  spelling one URL over a link to another would pass for its target.
+- **The URL fits a terminal's hyperlink.** Past `HIDDEN_TARGET_MAX_BYTES`
+  (2083 bytes, the longest URI VTE accepts) the click would open nothing.
+- **The terminal is known to open links** (`links::LinkTargets::detect`,
+  read once at bootstrap). Never under a multiplexer — `TMUX`, `STY`,
+  `ZELLIJ`, a `tmux`/`screen` `TERM` (`images::under_multiplexer`) relays or
+  drops the escape whatever terminal holds it — nor on a `dumb` or `linux`
+  console. Then a `TERM_PROGRAM` naming a program decides alone: Ghostty,
+  iTerm2, WezTerm and VS Code open links, and anything else (Apple Terminal,
+  Warp, a herdr pane — which keeps the variables of the terminal it was
+  started in) keeps its URLs. Without one, a terminal's own variable —
+  `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `WEZTERM_PANE`/`WEZTERM_EXECUTABLE`, `ITERM_SESSION_ID`,
+  `ALACRITTY_WINDOW_ID`/`ALACRITTY_SOCKET`, `WT_SESSION`, a `VTE_VERSION` of
+  0.50 or later — or a `TERM` of kitty, Ghostty, WezTerm, Alacritty or foot.
+  Konsole follows a link only once a profile allows it, so it is not on the
+  list. Everything unrecognised keeps its URLs: a URL shown is never wrong.
+
+`ALTER_ZERO_HYPERLINKS` outranks the detection: `1`/`true`/`yes`/`on`
+vouches for the terminal — labels alone, in a pane or an unrecognised
+terminal alike — and a falsy value, which writes no escape at all, keeps
+every URL in the text.
+
+Two smaller rules hold either way. A **blank** label (`[](url)`, `[ ](url)`,
+a zero-width one) shows the URL itself in the link dress, since nothing else
+would be there to click. And a label that already **is** its target
+(`[https://x.com](https://x.com)`, `[x.md](x.md)`, an address under its own
+`mailto:`) is said once, not followed by a copy of itself.
+
+### The policy is a render setting
+
+Whether a label stands alone changes a line's text, so it has to be the same
+everywhere that line is measured, wrapped and painted — the strip, the
+scrollback commit, a resize rebuild, the Ctrl+O transcript, a table's column
+widths. It is the `links::link_targets` thread-local, the colour theme's
+pattern (`docs/theme.md`): the boundary sets it once in `Session::bootstrap`
+from `LinkTargets::detect`, before anything renders, and nothing changes it
+for the rest of the session, so no row cache needs it in its key.
+`with_link_targets` runs a render under the other value — the tests do, and:
+
+- **`/export`** renders with targets shown (`ui::export_text`). Plain text
+  holds no hyperlink, so a file reading `Source: FIDE` would have lost the
+  source; it reads `Source: FIDE (https://…)`.
+- `/copy`, headless `-p` and the rollout keep the reply's raw markdown, URL
+  and all.
+
+### What else moves
+
+- **Tables** size their columns by the rendered cell (`docs/markdown.md`),
+  so a link cell is as wide as its label: a table of sources stays a grid
+  instead of falling to records under the weight of its URLs.
+- **Streaming** is unchanged in kind. A link exists only once its `)`
+  arrives, and `markdown::has_open_inline` withholds the line from
+  scrollback until then, so a committed row never changes. The strip shows
+  an unclosed link's source as it streams (`[FIDE](https://www.fi…`), the
+  way it shows `**bold` before its closer, and the label alone once it
+  closes.
+- **Speed.** A label is far less text than its URL, and a link's target is
+  interned once (`links::carrier`, stamped on every piece with
+  `links::carry`) rather than once per styled piece — a code URL a
+  highlighter cut into five pieces included. A 91 KB reply of 800 markdown
+  links and 400 bare URLs measured about a quarter faster to render whole
+  and a sixth faster to stream; the `label (url)` fallback, the same text as
+  before, measured within noise of the old renderer.
 
 ## Where the pieces live
 
@@ -100,8 +203,12 @@ survives the trip.
    table cells), so marking there covers every surface that can wrap a URL:
    - `Inline::Text` autolinks: the URL slice takes the markdown-URL dress
      (`link_url_color()` + underline — a URL is a URL) plus the carrier.
-   - `Inline::Link { text, url }` marks the text spans (their visible style
-     untouched) and the `url` inside the ` (url)` suffix with the target.
+   - `Inline::Link { text, url }` goes through `push_link` (*Labels*): where
+     the label can stand for its web page, the label alone, every span in the
+     link dress and carrying the target; otherwise the label spans marked
+     (their visible style untouched) and the `url` inside the ` (url)` suffix
+     dressed and marked. The target is interned once per link
+     (`links::carrier`) and stamped on each piece (`links::carry`).
    - `Inline::Code` also marks bare URLs, but preserves its literal text and
      code colour — no blue/underline override. Previously, putting a long
      token URL inside backticks silently bypassed OSC 8: only the first
@@ -208,17 +315,23 @@ survives the trip.
 `false`, `no` — turns emission off for a terminal that misbehaves, the
 `ALTER_ZERO_DISABLE_KEYBOARD_ENHANCEMENT` pattern). The gate is read once at
 `InlineViewport::init`; disabled still strips the carrier — the id must never
-paint as a colour — it just writes no OSC.
+paint as a colour — it just writes no OSC. The same variable steers *Labels*:
+falsy keeps every URL in the text, truthy (`1`, `true`, `yes`, `on`) shows a
+web link's label alone on any terminal, and unset leaves it to
+`LinkTargets::detect`.
 
 ## Invariants held
 
-- **The escape is invisible; the dress is scoped.** The wrap and the row
-  text are byte-identical to before on every terminal — the only new bytes
-  are OSC sequences terminals render as nothing, and no character moves.
-  Two deliberate dress changes, both in the same direction: bare URLs took
-  the link blue + underline a ` (url)` target always had, and a markdown
-  target's decoration parens gave that dress back — so the run the eye reads
-  as the link and the run a click opens are the same run everywhere.
+- **The escape is invisible; the dress is scoped.** The escape itself moves
+  no character — the only bytes it adds are OSC sequences terminals render as
+  nothing. One change of text is deliberate: a web link's label standing
+  alone where the terminal opens links (*Labels*), and nowhere else, so a
+  terminal that cannot open the link reads exactly what it always did. The
+  dress changes all point the same way: bare URLs took the link blue +
+  underline a ` (url)` target always had, a markdown target's decoration
+  parens gave that dress back, and a label standing for its link took it —
+  so the run the eye reads as the link and the run a click opens are the
+  same run everywhere.
 - **Prefix-stability untouched** (invariant 2): marking happens inside a
   line's own render — `find_urls` never looks across lines — so a completed
   line's rows still never change. The strip's preview of a *partial* URL
@@ -252,10 +365,28 @@ partial target commits. Quote-delimited code URLs, punctuation-ending
 literals, carrier-only diff repaints, and combining marks in painted
 headings have explicit regressions. The decoration parens have both halves
 too — the segments' own dress in `ui/tests/inline.rs`, and the whole
-`` "[`AGENTS.md`](AGENTS.md)" `` render through `message_lines` in
+`` "[`AGENTS.md`](docs/AGENTS.md)" `` render through `message_lines` in
 `ui/tests/assistant.rs`, each over several widths, since the wrap
 re-coalesces a row's spans by style and a paren that kept the link dress
 would come back as its own underlined span.
+
+*Labels* is pinned the same way. `links.rs` holds the detection — every
+terminal it trusts, and everything it doesn't: a multiplexer, an unknown or
+self-named program, Konsole, an old VTE, the gate both ways — and
+`can_hide_target`'s two sides, plus the scoped policy restoring itself even
+on a panic. `ui/tests/inline.rs` holds the label alone in the link dress,
+its pieces over emphasis and code, a multi-word label as one run at every
+width, the blank and the repeated label, the targets that stay in the text,
+and the `label (url)` fallback; `ui/tests/table.rs` a link column as wide as
+its label; `ui/tests/export_view.rs` the export spelling the URL out while
+the screen does not. The streaming differentials run under the default
+policy, so every streamed prefix of a link — label-only included — still
+matches the batch render. **Phase 157** plays the markdown tour three ways —
+`ALTER_ZERO_HYPERLINKS=1`, the default inside its tmux pane, and `=0` — and
+reads off the raw stream that the label, and only the label, sits inside an
+OSC 8 hyperlink to the whole URL (underlined, no SGR 58 leaked), while the
+pane shows `a link and a bare URL`; the pane's default and the gate off both
+keep `link (url)`.
 
 `term.rs` is the I/O boundary, so `smoke.sh` **Phase 87** drives
 the real binary in a pane narrow enough to split the dummy reply's
@@ -290,6 +421,14 @@ anywhere carrying a fragment of it.
   it and the app. If the sequences are disabled or discarded, the terminal's
   ordinary per-row auto-detection cannot recover a wrapped URL. The default
   app gate is on; check that `ALTER_ZERO_HYPERLINKS` is not falsy.
+- *Labels* trusts the environment, not the terminal: nothing can be asked
+  that would answer "does a click open this?". A terminal the detection does
+  not know keeps its URLs in the text (set `ALTER_ZERO_HYPERLINKS=1` there to
+  show labels alone), and one that names itself falsely — a `TERM_PROGRAM`
+  inherited from somewhere else — is believed.
+- Selecting a label with the mouse copies the label: the URL is a property
+  of the cells, not text in them. `/copy` copies the reply's markdown, URL
+  included, and `/export` spells the URL out after its label.
 - A real newline inside a source URL is not a visual wrap: separate source
   lines stay separate rather than guessing whether to concatenate them.
 - Scheme-less `www.…` text is not linked (OSC 8 needs a real URI; fabricating

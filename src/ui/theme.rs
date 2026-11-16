@@ -121,7 +121,8 @@ pub(super) fn inline_code_color() -> Color {
     palette().accent
 }
 
-/// A link's URL, shown as ` (url)` after its text — blue and underlined.
+/// A link, underlined: a bare URL, a shown ` (url)` target, or the label
+/// standing alone for its web page (`docs/links.md` *Labels*).
 pub(super) fn link_url_color() -> Color {
     palette().link
 }

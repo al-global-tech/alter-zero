@@ -147,10 +147,14 @@ the full width, a timestamp is right-aligned, the banner's rows are padded
 past their text, a picture reserves rows of blanks (`docs/images.md`), and
 in a text file that padding is noise a diff would show, so every row is
 `trim_end`ed. Trailing blank rows go, and the text closes on exactly one
-newline. Nothing else is touched: a right-aligned timestamp keeps the
-spaces *before* it, a code block keeps its indent, a table keeps its
-borders. OSC 8 link carriers and image markers ride `Style` only and vanish
-with it (`docs/links.md`).
+newline. Nothing else is touched but links: a right-aligned timestamp
+keeps the spaces *before* it, a code block keeps its indent, a table keeps
+its borders. OSC 8 link carriers and image markers ride `Style` only and
+vanish with it (`docs/links.md`) — which is why the export renders with
+every link target shown: a web link the screen shows by its label alone,
+its URL riding the label's hyperlink, is written `label (url)`, since a
+file reading `Source: FIDE` would have lost the source (`docs/links.md`
+*Labels*).
 
 ## The file (`app::export_file_name`)
 
