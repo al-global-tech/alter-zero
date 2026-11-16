@@ -174,7 +174,13 @@ which Ctrl+V reads the clipboard from.
   scoped to the link itself: a `[text](url)` suffix's decoration `(`/`)` keep
   the surrounding prose's colour rather than the target's blue + underline, so
   the run the eye reads as the link is the run a click opens. A terminal
-  without OSC 8 consumes the escape and behaves exactly as before. The URL
+  without OSC 8 consumes the escape and behaves exactly as before. In a
+  terminal known to open hyperlinks a web link shows its **label alone**, in
+  the link dress, the hyperlink carrying the target (`Source: FIDE`, not
+  `Source: FIDE (https://…)`); everywhere else — a multiplexer, an unnamed
+  terminal, hyperlinks off, the plain-text export — and for any target a
+  click may not open, the target stays written out, so a label never hides
+  the only usable address. The URL
   rides from the renderer (where it is still whole) to the paint boundary in
   `Style::underline_color` as an
   interned 24-bit id, stripped at emission — `docs/links.md`. A

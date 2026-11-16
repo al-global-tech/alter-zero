@@ -1004,3 +1004,32 @@ fn grid_column_widths(rows: &[String]) -> Vec<usize> {
         .map(|seg| cols(seg).saturating_sub(2))
         .collect()
 }
+
+#[test]
+fn a_table_cell_link_shows_its_label_and_its_column_fits_the_label() {
+    // A cell's `[FIDE](https://…)` used to be measured — and drawn — with
+    // its whole address after it, the widest word in the table. The label
+    // alone is the link, and the column is sized by what it shows.
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let lines: Vec<String> = vec![
+        "| Source | Note |".to_string(),
+        "| --- | --- |".to_string(),
+        format!("| [FIDE]({url}) | ok |"),
+    ];
+    let rows = table_content_rows(&lines, 80);
+    let texts = rows_text(&rows);
+    assert!(texts.iter().all(|t| !t.contains("https://")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("│ FIDE ")), "{texts:?}");
+    assert!(
+        texts.iter().all(|t| cols(t) < 24),
+        "a grid as narrow as its labels: {texts:?}"
+    );
+    let linked: Vec<(String, String)> = rows
+        .iter()
+        .flatten()
+        .filter_map(|s| {
+            crate::links::style_link(&s.style).map(|u| (s.content.to_string(), u.to_string()))
+        })
+        .collect();
+    assert_eq!(linked, vec![("FIDE".to_string(), url.to_string())]);
+}

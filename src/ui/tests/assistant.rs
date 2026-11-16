@@ -44,18 +44,80 @@ fn assistant_inline_emphasis_styles_spans() {
 }
 
 #[test]
-fn assistant_inline_link_shows_text_then_url() {
+fn assistant_inline_link_shows_its_label_alone() {
     let joined: String = message_lines(Role::Assistant, "see [docs](https://x.com) ok", 80)
         .iter()
         .flat_map(|l| l.spans.iter())
         .map(|s| s.content.to_string())
         .collect();
-    assert!(joined.contains("docs"), "link text kept: {joined:?}");
-    assert!(joined.contains("(https://x.com)"), "url shown: {joined:?}");
+    assert!(joined.contains("see docs ok"), "label kept: {joined:?}");
+    assert!(
+        !joined.contains("https://x.com"),
+        "no url on the row: {joined:?}"
+    );
     assert!(
         !joined.contains("[docs]"),
         "raw link syntax gone: {joined:?}"
     );
+}
+
+#[test]
+fn a_source_link_reads_as_its_label_on_one_row() {
+    // The reported render, at the reported width: the target used to follow
+    // the label as ` (https://www.fide.com/…)`, too long for the row, so it
+    // wrapped onto a row of its own. In a terminal that opens hyperlinks the
+    // label is the link — one row, the whole address behind `FIDE`.
+    let url = "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/";
+    let source = format!("Here is the news.\n\nSource: [FIDE]({url})");
+    let lines = message_lines(Role::Assistant, &source, 85);
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|l| plain(l).trim_end().to_string())
+        .collect();
+    assert!(
+        texts.last().is_some_and(|t| t.ends_with("Source: FIDE")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().all(|t| !t.contains("https://")), "{texts:?}");
+    let linked: Vec<(String, String)> = lines
+        .iter()
+        .flat_map(|l| &l.spans)
+        .filter_map(|s| {
+            crate::links::style_link(&s.style).map(|u| (s.content.to_string(), u.to_string()))
+        })
+        .collect();
+    assert_eq!(linked, vec![("FIDE".to_string(), url.to_string())]);
+    // Where the hyperlink may not open, the address stays readable.
+    let spelled = crate::links::with_link_display(crate::links::LinkDisplay::Spelled, || {
+        message_lines(Role::Assistant, &source, 85)
+    });
+    let spelled: String = spelled.iter().map(plain).collect::<Vec<_>>().join("\n");
+    assert!(spelled.contains(&format!("({url})")), "{spelled}");
+}
+
+#[test]
+fn a_heading_link_wears_the_heading_and_the_link_dress() {
+    let url = "https://x.com/docs";
+    let lines = message_lines(Role::Assistant, &format!("## Read [the docs]({url})"), 80);
+    let spans: Vec<&Span> = lines.iter().flat_map(|l| &l.spans).collect();
+    let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(text.contains("Read the docs"), "{text:?}");
+    assert!(!text.contains(url), "{text:?}");
+    let linked: Vec<&&Span> = spans
+        .iter()
+        .filter(|s| crate::links::style_link(&s.style).is_some())
+        .collect();
+    let linked_text: String = linked.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(linked_text, "the docs", "{spans:?}");
+    for span in linked {
+        assert_eq!(span.style.fg, Some(crate::ui::theme::link_url_color()));
+        assert!(
+            span.style
+                .add_modifier
+                .contains(Modifier::BOLD | Modifier::UNDERLINED),
+            "the heading's bold under the link's underline: {span:?}"
+        );
+    }
 }
 
 #[test]
@@ -1115,12 +1177,13 @@ fn selecting_highlights_the_whole_row_in_one_consistent_colour() {
 
 #[test]
 fn a_code_labelled_link_marks_only_the_two_names() {
-    // The reported render: `` "[`AGENTS.md`](AGENTS.md)" `` shows
-    // `"AGENTS.md (AGENTS.md)"` — the label keeps its inline-code colour, the
-    // shown target the link dress, and the quotes and parens around them stay
-    // plain prose. Both names carry the verbatim target; nothing else does,
-    // at every width, the hard-breaking one included.
-    let source = "\"[`AGENTS.md`](AGENTS.md)\"";
+    // A link whose target stays written out — `[`AGENTS.md`](docs/AGENTS.md)`,
+    // a path a click may not open — shows `AGENTS.md (docs/AGENTS.md)`: the
+    // label keeps its inline-code colour, the shown target the link dress,
+    // and the quotes and parens around them stay plain prose. Both names
+    // carry the verbatim target; nothing else does, at every width, the
+    // hard-breaking one included.
+    let source = "\"[`AGENTS.md`](docs/AGENTS.md)\"";
     for width in [8, 26, 80] {
         let lines = message_lines(Role::Assistant, source, width);
         let spans: Vec<_> = lines.iter().flat_map(|line| &line.spans).collect();
@@ -1128,7 +1191,7 @@ fn a_code_labelled_link_marks_only_the_two_names() {
         let mut parens = String::new();
         for span in &spans {
             if let Some(target) = crate::links::style_link(&span.style) {
-                assert_eq!(target.as_ref(), "AGENTS.md", "at width {width}");
+                assert_eq!(target.as_ref(), "docs/AGENTS.md", "at width {width}");
                 linked.push_str(&span.content);
             }
             if span.content.contains(['(', ')']) {
@@ -1136,7 +1199,10 @@ fn a_code_labelled_link_marks_only_the_two_names() {
                 assert_eq!(span.style, Style::default(), "prose at {width}: {span:?}");
             }
         }
-        assert_eq!(linked, "AGENTS.mdAGENTS.md", "both names link at {width}");
+        assert_eq!(
+            linked, "AGENTS.mddocs/AGENTS.md",
+            "both names link at {width}"
+        );
         assert_eq!(parens, "()", "exactly one pair of parens at {width}");
         // The label keeps its own inline-code dress — a hard break splits it
         // into fragments, so read the colour off the run, not one span.
@@ -1150,17 +1216,42 @@ fn a_code_labelled_link_marks_only_the_two_names() {
             "the code label at {width}: {spans:?}"
         );
     }
-    // Wide enough not to hard-break, the row reads exactly as before the
-    // parens lost the link dress — this fix moves no character.
     let joined: String = message_lines(Role::Assistant, source, 80)
         .iter()
         .flat_map(|line| &line.spans)
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        joined.ends_with("\"AGENTS.md (AGENTS.md)\""),
-        "visible text unchanged: {joined:?}"
+        joined.ends_with("\"AGENTS.md (docs/AGENTS.md)\""),
+        "{joined:?}"
     );
+}
+
+#[test]
+fn a_code_label_that_reads_as_its_target_shows_it_once() {
+    // `` "[`AGENTS.md`](AGENTS.md)" `` used to read `"AGENTS.md (AGENTS.md)"`:
+    // the label already says where the link goes, so it is shown once, as
+    // the link, the quotes around it plain prose.
+    for width in [8, 26, 80] {
+        let lines = message_lines(Role::Assistant, "\"[`AGENTS.md`](AGENTS.md)\"", width);
+        let spans: Vec<_> = lines.iter().flat_map(|line| &line.spans).collect();
+        let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            !joined.contains('('),
+            "no target written out at {width}: {joined:?}"
+        );
+        let linked: String = spans
+            .iter()
+            .filter(|s| crate::links::style_link(&s.style).as_deref() == Some("AGENTS.md"))
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(linked, "AGENTS.md", "the name links once at {width}");
+        for span in &spans {
+            if span.content.contains('"') {
+                assert_eq!(span.style, Style::default(), "{span:?}");
+            }
+        }
+    }
 }
 
 /// The texts the head and tail differentials wrap, each as one segment and

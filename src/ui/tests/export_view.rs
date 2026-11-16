@@ -473,3 +473,35 @@ fn export_text_inside_an_agent_view_is_that_agents_transcript() {
     );
     let _ = ExportTarget::File;
 }
+
+#[test]
+fn export_text_writes_a_links_target_out_after_its_label() {
+    // A text file holds no hyperlinks: where the screen shows a web link's
+    // label alone and a click on it opens the page, the export writes the
+    // target out after the label, so the address survives the copy.
+    let url = "https://www.fide.com/geneva-2026/";
+    let mut app = App::new();
+    app.record_user_message("sources?");
+    app.begin_stream();
+    app.push_chunk(&format!("Source: [FIDE]({url})"));
+    app.finish_stream();
+    let screen: Vec<String> = transcript_lines(&app, 80).iter().map(plain).collect();
+    assert!(
+        screen
+            .iter()
+            .any(|t| t.contains("Source: FIDE") && !t.contains(url)),
+        "the screen shows the label alone: {screen:?}"
+    );
+    let lines = export_lines(&app, 80);
+    assert!(
+        lines
+            .iter()
+            .any(|t| t.contains(&format!("Source: FIDE ({url})"))),
+        "{lines:?}"
+    );
+    assert_eq!(
+        crate::links::link_display(),
+        crate::links::LinkDisplay::Label,
+        "the export leaves the screen's display as it found it"
+    );
+}

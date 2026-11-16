@@ -16,14 +16,20 @@
 //! Everything here is pure except the interner — a process-global,
 //! append-only cache (the `highlight` grammar-singleton precedent): render
 //! state, not app state, so a reflow re-rendering from history hands the same
-//! URL the same id.
+//! URL the same id — and the [`LinkDisplay`], whether a markdown link shows
+//! its label alone or writes its target out: a per-thread setting the
+//! boundary makes once, from [`detect_link_display`] (`docs/links.md` *A
+//! link shows its label*).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ratatui::style::{Color, Style};
+
+use crate::images::{MULTIPLEXER_SESSION_VARS, under_multiplexer};
 
 /// Byte ranges of the bare `http://`/`https://` URLs in `text` (one prose
 /// line — detection never crosses lines, which is what keeps streaming
@@ -460,6 +466,190 @@ pub fn hyperlinks_disabled(value: Option<&str>) -> bool {
     )
 }
 
+// --- How a link shows its target ---
+
+/// How a markdown link to a web address shows on screen (`docs/links.md`
+/// *A link shows its label*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkDisplay {
+    /// The label alone, in the link dress: the hyperlink carries the target,
+    /// so a click on the label opens it. For a terminal known to open OSC 8
+    /// hyperlinks.
+    Label,
+    /// The label, then the target written out — `label (target)` — so the
+    /// address stays readable where a click may open nothing: hyperlinks
+    /// off, a multiplexer, a terminal nothing says opens them, and the
+    /// plain-text export.
+    Spelled,
+}
+
+/// The longest hyperlink URI, in bytes as [`osc8_open`] writes it, that
+/// every terminal opening hyperlinks keeps. VTE drops a longer one (its
+/// `VTE_HYPERLINK_URI_LENGTH_MAX`), and a label alone would then open
+/// nothing — so a longer target is written out after its label.
+pub const HYPERLINK_URI_MAX: usize = 2083;
+
+thread_local! {
+    /// The display every renderer on this thread shows links with — the
+    /// theme's pattern (`ui::activate_theme`): the event loop draws on one
+    /// thread, which the boundary sets once at startup, and each test thread
+    /// gets its own, seeded at the default, so a test that renders under the
+    /// other display ([`with_link_display`]) disturbs no other.
+    static DISPLAY: Cell<LinkDisplay> = const { Cell::new(LinkDisplay::Label) };
+}
+
+/// The display this thread's renderers show links with.
+#[must_use]
+pub fn link_display() -> LinkDisplay {
+    DISPLAY.with(Cell::get)
+}
+
+/// Make `display` the one this thread's renderers show links with — the
+/// boundary's call at startup, from what [`detect_link_display`] found.
+pub fn set_link_display(display: LinkDisplay) {
+    DISPLAY.with(|cell| cell.set(display));
+}
+
+/// Run `f` with `display`, then restore whatever was set before — how the
+/// plain-text export writes every target out while the screen keeps its
+/// labels, and how a test renders under a display without leaking it.
+/// Restores on a panic too, so a failing assertion inside cannot change the
+/// display of the tests after it on the same thread.
+pub fn with_link_display<T>(display: LinkDisplay, f: impl FnOnce() -> T) -> T {
+    struct Restore(LinkDisplay);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_link_display(self.0);
+        }
+    }
+    let _restore = Restore(link_display());
+    set_link_display(display);
+    f()
+}
+
+/// Whether `url` is a target a label can stand in for: an `http://` or
+/// `https://` address, whole ([`is_whole_url`]), whose hyperlink escape
+/// every terminal opening hyperlinks keeps ([`HYPERLINK_URI_MAX`], counted
+/// as [`osc8_open`] percent-encodes it). Anything else — a path, an anchor,
+/// a mail address — may open nothing when clicked, so it stays written out.
+#[must_use]
+pub fn fits_hyperlink(url: &str) -> bool {
+    // The body rule already refused every byte but a non-ASCII one that
+    // [`osc8_open`] would encode, and each of those grows to three.
+    let encoded = url.len() + 2 * url.bytes().filter(|b| !b.is_ascii()).count();
+    is_whole_url(url) && encoded <= HYPERLINK_URI_MAX
+}
+
+/// `TERM_PROGRAM` values of terminals that open OSC 8 hyperlinks. A
+/// `TERM_PROGRAM` names the terminal the shell runs in, the innermost one,
+/// so any other value — `Apple_Terminal`, `WarpTerminal`, a multiplexer
+/// such as `herdr` whose panes keep the outer terminal's variables — is
+/// read as a terminal that may not.
+const HYPERLINK_PROGRAMS: [&str; 4] = ["iTerm.app", "WezTerm", "ghostty", "vscode"];
+
+/// `TERM` values only a terminal that opens hyperlinks sets — the ones
+/// `ssh` carries to a remote shell, where `TERM_PROGRAM` does not reach.
+const HYPERLINK_TERMS: [&str; 6] = [
+    "xterm-kitty",
+    "xterm-ghostty",
+    "alacritty",
+    "foot",
+    "foot-extra",
+    "wezterm",
+];
+
+/// Variables only a terminal that opens hyperlinks sets for its shells:
+/// kitty, WezTerm, Ghostty, Windows Terminal, Alacritty.
+const HYPERLINK_TERMINAL_VARS: [&str; 5] = [
+    "KITTY_WINDOW_ID",
+    "WEZTERM_PANE",
+    "GHOSTTY_RESOURCES_DIR",
+    "WT_SESSION",
+    "ALACRITTY_WINDOW_ID",
+];
+
+/// The `VTE_VERSION` (VTE 0.50) from which every VTE terminal — GNOME
+/// Terminal, Tilix, Terminator, … — opens hyperlinks.
+const VTE_HYPERLINKS_SINCE: u32 = 5000;
+
+/// How this session shows its links' targets (`docs/links.md` *Which
+/// terminals show labels alone*). [`HYPERLINKS_ENV`] decides first: off
+/// writes every target out, since no hyperlink is emitted at all; on shows
+/// labels alone wherever, for a terminal the detection does not know (a
+/// tmux whose `hyperlinks` feature is on). Otherwise labels stand alone
+/// only in a terminal known to open hyperlinks — never through a
+/// multiplexer or on a console — because a label must never hide the only
+/// usable address. Pure over `env` (the boundary passes `std::env::var`)
+/// and `version`, the terminal's own `XTVERSION` answer when the startup
+/// read asked for one (`term::query`).
+#[must_use]
+pub fn detect_link_display(
+    env: &dyn Fn(&str) -> Option<String>,
+    version: Option<&str>,
+) -> LinkDisplay {
+    let gate = env(HYPERLINKS_ENV);
+    if hyperlinks_disabled(gate.as_deref()) {
+        return LinkDisplay::Spelled;
+    }
+    if hyperlinks_forced(gate.as_deref()) || opens_hyperlinks(env, version) {
+        LinkDisplay::Label
+    } else {
+        LinkDisplay::Spelled
+    }
+}
+
+/// Whether [`HYPERLINKS_ENV`]'s value asks for labels alone whatever the
+/// terminal: the standard truthy spellings (`1`/`true`/`yes`/`on`,
+/// case-insensitive, surrounding whitespace ignored).
+fn hyperlinks_forced(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Whether the terminal this session paints is known to open OSC 8
+/// hyperlinks (see [`detect_link_display`]).
+fn opens_hyperlinks(env: &dyn Fn(&str) -> Option<String>, version: Option<&str>) -> bool {
+    let set = |name: &str| env(name).filter(|v| !v.is_empty());
+    let term = set("TERM").unwrap_or_default();
+    let sessions = MULTIPLEXER_SESSION_VARS.map(env);
+    if under_multiplexer(Some(&term), &sessions.each_ref().map(Option::as_deref))
+        || term == "dumb"
+        || term.starts_with("linux")
+    {
+        return false;
+    }
+    // The answering terminal's own name outranks the environment, which can
+    // be inherited from a terminal no longer the one painting.
+    if version.is_some_and(names_hyperlink_terminal) {
+        return true;
+    }
+    if let Some(program) = set("TERM_PROGRAM") {
+        return HYPERLINK_PROGRAMS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&program));
+    }
+    HYPERLINK_TERMS.contains(&term.as_str())
+        || HYPERLINK_TERMINAL_VARS
+            .iter()
+            .any(|name| set(name).is_some())
+        || set("LC_TERMINAL").is_some_and(|t| t.eq_ignore_ascii_case("iTerm2"))
+        || set("VTE_VERSION")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .is_some_and(|v| v >= VTE_HYPERLINKS_SINCE)
+}
+
+/// Whether an `XTVERSION` answer names a terminal that opens hyperlinks:
+/// kitty, Ghostty (not the `libghostty` a multiplexer embeds), WezTerm,
+/// foot, iTerm2.
+fn names_hyperlink_terminal(version: &str) -> bool {
+    let name = version.trim().to_ascii_lowercase();
+    ["kitty", "ghostty", "wezterm", "foot", "iterm2"]
+        .iter()
+        .any(|known| name.starts_with(known))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -848,5 +1038,186 @@ mod tests {
             osc8_open(3, &url),
             "\x1b]8;id=az3;file:///tmp/my%20file.txt\x1b\\"
         );
+    }
+
+    // --- How a link shows its target ---
+
+    /// [`detect_link_display`] over an environment holding exactly `vars`.
+    fn display_in(vars: &[(&str, &str)], version: Option<&str>) -> LinkDisplay {
+        let env = |name: &str| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        };
+        detect_link_display(&env, version)
+    }
+
+    #[test]
+    fn a_terminal_known_to_open_hyperlinks_shows_link_labels_alone() {
+        for vars in [
+            &[("TERM", "xterm-kitty")][..],
+            &[("TERM", "xterm-256color"), ("KITTY_WINDOW_ID", "1")],
+            &[("TERM", "xterm-ghostty"), ("TERM_PROGRAM", "ghostty")],
+            &[("TERM_PROGRAM", "iTerm.app")],
+            &[("TERM", "xterm-256color"), ("LC_TERMINAL", "iTerm2")],
+            &[("TERM_PROGRAM", "WezTerm")],
+            &[("TERM", "xterm-256color"), ("WEZTERM_PANE", "0")],
+            &[("TERM_PROGRAM", "vscode")],
+            &[("TERM", "alacritty")],
+            &[("TERM", "foot")],
+            &[("TERM", "xterm-256color"), ("WT_SESSION", "0c8f")],
+            &[("TERM", "xterm-256color"), ("VTE_VERSION", "7600")],
+        ] {
+            assert_eq!(display_in(vars, None), LinkDisplay::Label, "{vars:?}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_that_may_not_open_one_keeps_link_targets_written_out() {
+        // A label must never hide the only usable address: under a
+        // multiplexer (tmux drops OSC 8 unless told otherwise), on a console,
+        // in a terminal known not to open hyperlinks, and in one nothing
+        // names, the target stays on the row.
+        for vars in [
+            &[("TERM", "xterm-kitty"), ("TMUX", "/tmp/tmux-1/default,1,0")][..],
+            &[("TERM", "tmux-256color")],
+            &[("TERM", "screen-256color")],
+            &[("TERM_PROGRAM", "iTerm.app"), ("STY", "1.pts-0.host")],
+            &[("TERM", "xterm-ghostty"), ("ZELLIJ", "0")],
+            &[("TERM", "dumb")],
+            &[("TERM", "linux")],
+            &[
+                ("TERM_PROGRAM", "Apple_Terminal"),
+                ("TERM", "xterm-256color"),
+            ],
+            &[("TERM_PROGRAM", "WarpTerminal")],
+            // herdr's panes keep the variables of the terminal outside them.
+            &[("TERM_PROGRAM", "herdr"), ("KITTY_WINDOW_ID", "1")],
+            &[("TERM", "xterm-256color"), ("KONSOLE_VERSION", "230804")],
+            &[("TERM", "xterm-256color"), ("VTE_VERSION", "4803")],
+            &[("TERM", "xterm-256color")],
+            &[],
+        ] {
+            assert_eq!(display_in(vars, None), LinkDisplay::Spelled, "{vars:?}");
+        }
+    }
+
+    #[test]
+    fn the_answering_terminal_names_itself_past_what_the_environment_says() {
+        // Over ssh little but `TERM` reaches the shell; the terminal's own
+        // `XTVERSION` answer, when the startup read asked, still names it.
+        let plain = [("TERM", "xterm-256color")];
+        for version in [
+            "kitty(0.35.2)",
+            "WezTerm 20240203-110809-5046fc22",
+            "ghostty 1.1.3",
+            "foot(1.16.2)",
+            "iTerm2 3.5.4",
+        ] {
+            assert_eq!(
+                display_in(&plain, Some(version)),
+                LinkDisplay::Label,
+                "{version}"
+            );
+        }
+        // herdr's emulator, a multiplexer answering for its pane, xterm.
+        for version in ["libghostty", "tmux 3.4", "XTerm(390)"] {
+            assert_eq!(
+                display_in(&plain, Some(version)),
+                LinkDisplay::Spelled,
+                "{version}"
+            );
+        }
+        // A multiplexer the environment names still wins: it may drop the
+        // hyperlink on its way to the terminal that answered.
+        assert_eq!(
+            display_in(&[("TMUX", "/tmp/t,1,0")], Some("kitty(0.35.2)")),
+            LinkDisplay::Spelled
+        );
+    }
+
+    #[test]
+    fn the_hyperlinks_variable_decides_before_any_detection() {
+        // Off: no hyperlinks at all, so every target stays written out.
+        for off in ["0", "false", "no", "off"] {
+            assert_eq!(
+                display_in(&[("TERM", "xterm-kitty"), (HYPERLINKS_ENV, off)], None),
+                LinkDisplay::Spelled,
+                "{off}"
+            );
+        }
+        // On: labels alone even where detection keeps the target — a tmux
+        // with its `hyperlinks` feature on, a terminal not on the list.
+        for on in ["1", "true", "yes", "on", " ON "] {
+            assert_eq!(
+                display_in(&[("TMUX", "/tmp/t,1,0"), (HYPERLINKS_ENV, on)], None),
+                LinkDisplay::Label,
+                "{on}"
+            );
+        }
+        // Anything else says nothing, and detection decides.
+        assert_eq!(
+            display_in(
+                &[("TERM", "xterm-256color"), (HYPERLINKS_ENV, "auto")],
+                None
+            ),
+            LinkDisplay::Spelled
+        );
+        assert_eq!(
+            display_in(&[("TERM", "xterm-kitty"), (HYPERLINKS_ENV, "")], None),
+            LinkDisplay::Label
+        );
+    }
+
+    #[test]
+    fn only_a_web_address_that_fits_a_hyperlink_can_stand_behind_a_label() {
+        for url in [
+            "https://www.fide.com/geneva-to-host-fide-world-championship-match-2026/",
+            "http://127.0.0.1:8080/x?y=1",
+            "HTTPS://X.COM/A",
+        ] {
+            assert!(fits_hyperlink(url), "{url}");
+        }
+        for url in [
+            "",
+            "https://",
+            "AGENTS.md",
+            "docs/links.md",
+            "#install",
+            "mailto:me@example.com",
+            "file:///tmp/x",
+            "ftp://x.com/a",
+            "https://x.com/a b",
+            "javascript:alert(1)",
+        ] {
+            assert!(!fits_hyperlink(url), "{url:?}");
+        }
+        // The longest URI every terminal that opens hyperlinks keeps (VTE
+        // drops a longer one), counted as the escape carries it — a
+        // non-ASCII byte is three once percent-encoded.
+        let base = "https://x.com/";
+        let at_max = format!("{base}{}", "a".repeat(HYPERLINK_URI_MAX - base.len()));
+        assert!(fits_hyperlink(&at_max));
+        assert!(!fits_hyperlink(&format!("{at_max}a")));
+        // `é` is two bytes, six encoded: one past the limit.
+        let encoded_over = format!("{base}{}é", "a".repeat(HYPERLINK_URI_MAX - base.len() - 5));
+        assert!(!fits_hyperlink(&encoded_over));
+    }
+
+    #[test]
+    fn a_scoped_link_display_is_restored_after_it_even_on_a_panic() {
+        assert_eq!(link_display(), LinkDisplay::Label, "a thread's default");
+        assert_eq!(
+            with_link_display(LinkDisplay::Spelled, link_display),
+            LinkDisplay::Spelled
+        );
+        assert_eq!(link_display(), LinkDisplay::Label, "restored after");
+        let caught = std::panic::catch_unwind(|| {
+            with_link_display(LinkDisplay::Spelled, || panic!("inside the scope"));
+        });
+        assert!(caught.is_err());
+        assert_eq!(link_display(), LinkDisplay::Label, "restored on unwind");
+        set_link_display(LinkDisplay::Spelled);
+        assert_eq!(link_display(), LinkDisplay::Spelled, "the boundary's set");
     }
 }

@@ -150,7 +150,13 @@ in a text file that padding is noise a diff would show, so every row is
 newline. Nothing else is touched: a right-aligned timestamp keeps the
 spaces *before* it, a code block keeps its indent, a table keeps its
 borders. OSC 8 link carriers and image markers ride `Style` only and vanish
-with it (`docs/links.md`).
+with it (`docs/links.md`) — which is why a link's target is **written out**
+after its label in the export, `FIDE (https://www.fide.com/…)`, where the
+screen may show the label alone and let the hyperlink carry the address: a
+text file has no hyperlinks, and the address would otherwise be lost. The
+export renders under `links::LinkDisplay::Spelled` for exactly that
+(`links::with_link_display`), the one place the display differs from the
+screen's, and builds its rows fresh, so no cache ever holds them.
 
 ## The file (`app::export_file_name`)
 

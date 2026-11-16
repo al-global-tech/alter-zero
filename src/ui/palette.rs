@@ -57,9 +57,9 @@ pub(super) struct Palette {
     /// Ink over an `accent` fill (the ↓-focused footer chip, the current
     /// ask-question chip, the agent session view's composer label).
     pub on_accent: Color,
-    /// The secondary accent: a link's URL, an ordered list's marker, the
-    /// context view's user tag, the footer's `edit` mode — and the
-    /// gradient's far end.
+    /// The secondary accent: a link's URL or the label standing for it, an
+    /// ordered list's marker, the context view's user tag, the footer's
+    /// `edit` mode — and the gradient's far end.
     pub link: Color,
     /// Success: the finished tool bullet, a diff's `+`, the active model's
     /// ✓, a completed task, a background notice that went well, the path in

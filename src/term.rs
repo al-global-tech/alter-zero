@@ -74,7 +74,7 @@ use rustix::termios::{OptionalActions, SpecialCodeIndex};
 
 use crate::app::App;
 use crate::images::{self, ImageStore};
-use crate::links;
+use crate::links::{self, LinkDisplay};
 use crate::ui;
 
 pub mod query;
@@ -180,6 +180,15 @@ pub struct InlineViewport {
     ///
     /// [`init`]: InlineViewport::init
     hyperlinks: bool,
+    /// How a link shows its target here (`docs/links.md` *Which terminals
+    /// show labels alone*): the label alone in a terminal known to open
+    /// hyperlinks, the target written out after it everywhere else. Detected
+    /// once at [`init`] from the environment and the terminal's own
+    /// `XTVERSION` answer, which the startup read already takes in; the
+    /// boundary hands it to the renderers ([`links::set_link_display`]).
+    ///
+    /// [`init`]: InlineViewport::init
+    link_display: LinkDisplay,
     /// The terminal's graphics capability and the pictures encoded for it
     /// (`docs/images.md`). Built once in [`init`] — from the environment and
     /// `TIOCGWINSZ`, and where those name nothing, from the terminal's own
@@ -345,6 +354,10 @@ impl InlineViewport {
             hyperlinks: !links::hyperlinks_disabled(
                 std::env::var(links::HYPERLINKS_ENV).ok().as_deref(),
             ),
+            link_display: links::detect_link_display(
+                &|name| std::env::var(name).ok(),
+                replies.graphics.version.as_deref(),
+            ),
             images,
             typeahead: replies.typed,
             headless: false,
@@ -373,6 +386,7 @@ impl InlineViewport {
             painted_bottom: 1,
             keyboard_enhanced: false,
             hyperlinks: false,
+            link_display: LinkDisplay::Spelled,
             images: ImageStore::disabled(),
             typeahead: Vec::new(),
             headless: true,
@@ -384,6 +398,15 @@ impl InlineViewport {
     #[must_use]
     pub const fn is_headless(&self) -> bool {
         self.headless
+    }
+
+    /// How a link shows its target on this terminal — the label alone where
+    /// it is known to open hyperlinks, `label (url)` elsewhere
+    /// (`docs/links.md`). A headless viewport paints nothing, and writes
+    /// every target out.
+    #[must_use]
+    pub const fn link_display(&self) -> LinkDisplay {
+        self.link_display
     }
 
     /// The keys typed while [`init`]'s startup read waited on the terminal,

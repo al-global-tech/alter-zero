@@ -636,11 +636,12 @@ pub enum Inline {
     Strike(Vec<Inline>),
     /// `` `inline code` `` — rendered literally, in the code colour.
     Code(String),
-    /// `[text](url)` — the text nests, the URL is shown after it.
+    /// `[text](url)` — the text nests; `ui` shows the label alone or writes
+    /// the target out after it (`docs/links.md` *A link shows its label*).
     Link {
         /// The link's display text (parsed for nested emphasis).
         text: Vec<Inline>,
-        /// The link target, rendered as ` (url)` after the text.
+        /// The link target, which every piece naming the link carries.
         url: String,
     },
     /// `![alt](url)` — rendered as its alt text (the URL is dropped).

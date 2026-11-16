@@ -21,6 +21,7 @@ use super::wrap::{clamp_spans, cols, ellipsize};
 use super::*;
 
 use crate::app::ExportTarget;
+use crate::links::{self, LinkDisplay};
 
 /// The title row: `Export conversation`, in the pages' title dress
 /// ([`page_title_line`](super::header::page_title_line)).
@@ -169,12 +170,16 @@ pub fn render_export_picker(area: Rect, buf: &mut Buffer, app: &App) {
 /// (the `/copy` rule). The styles are dropped; each row loses the padding
 /// a cell carries on screen (a full-width user bubble, a right-aligned
 /// stamp, the banner's padded rows); trailing blank rows go and the text
-/// closes on exactly one newline. The command never exports an empty
-/// conversation, so the pager's `Nothing here yet.` placeholder is never
-/// reached.
+/// closes on exactly one newline. A text file holds no hyperlinks, so a
+/// link's target is written out after its label, `label (url)`, where the
+/// screen may show the label alone ([`LinkDisplay::Spelled`]). The command
+/// never exports an empty conversation, so the pager's `Nothing here yet.`
+/// placeholder is never reached.
 #[must_use]
 pub fn export_text(app: &App, width: u16) -> String {
-    let lines = agent_transcript_lines(app, width).unwrap_or_else(|| transcript_lines(app, width));
+    let lines = links::with_link_display(LinkDisplay::Spelled, || {
+        agent_transcript_lines(app, width).unwrap_or_else(|| transcript_lines(app, width))
+    });
     let mut rows: Vec<String> = lines
         .iter()
         .map(|line| {

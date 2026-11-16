@@ -40,6 +40,25 @@ release heading when a version is cut.
 
 ### Changed
 
+- **A link in a reply shows its label, and the label is the link.**
+  `Source: [FIDE](https://www.fide.com/…)` used to read
+  `Source: FIDE (https://www.fide.com/…)`, and where the row was too
+  narrow for the address it wrapped onto a row of its own under the label.
+  In a terminal that opens hyperlinks (kitty, Ghostty, WezTerm, iTerm2,
+  VS Code, Alacritty, foot, Windows Terminal, GNOME Terminal and the other
+  VTE terminals) it now reads `Source: FIDE`, the label in the link colour
+  and underlined, and clicking it opens the whole address. Inside tmux or
+  screen, in a terminal the app cannot name, and with
+  `ALTER_ZERO_HYPERLINKS=0`, the address is still written out, since a
+  label alone there could hide the only way to reach it;
+  `ALTER_ZERO_HYPERLINKS=1` shows labels alone anyway, for a tmux set to
+  pass hyperlinks through. A link to a file path, an anchor or an email
+  address keeps its target written out, as does a link whose label is a
+  different web address. `/export` writes every link's address after its
+  label, since a text file holds no links, and a link whose label already
+  is its address (`[AGENTS.md](AGENTS.md)`) shows it once instead of twice
+  (`docs/links.md`).
+
 - **Auto mode's safety check answers in JSON, and a reply that is not
   exactly a verdict is never acted on.** The classifier that reviews a
   command in your place used to answer `<block>yes</block>` or

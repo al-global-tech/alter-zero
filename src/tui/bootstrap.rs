@@ -135,6 +135,11 @@ impl<'t> Session<'t> {
             app.set_theme(theme);
         }
         alter_zero::ui::activate_theme(app.theme());
+        // How a link shows its target (docs/links.md): the label alone where
+        // the terminal is known to open hyperlinks, `label (url)` elsewhere —
+        // decided once by the viewport, and set before anything with a link
+        // in it is drawn, a resumed conversation's transcript included.
+        alter_zero::links::set_link_display(term.link_display());
 
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
 

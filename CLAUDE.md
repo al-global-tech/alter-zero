@@ -1090,7 +1090,19 @@ authorize URL — linked **verbatim**, `model_url_rows` over
 used to print as plain rows that opened a truncated URL; `smoke.sh` Phase
 149), and
 `term::draw_cells` — the choke point all four cell-write paths share — strips
-the carrier and brackets marked runs, `ALTER_ZERO_HYPERLINKS` gating emission)
+the carrier and brackets marked runs, `ALTER_ZERO_HYPERLINKS` gating emission;
+and a markdown link to a web address shows its **label alone** — `Source:
+FIDE`, the link dress over the label's own emphasis, its inner spaces kept in
+the one run (`inline::separator_style`), the hyperlink carrying the target —
+in a terminal `links::detect_link_display` finds opens hyperlinks (decided
+once at `InlineViewport::init` from `ALTER_ZERO_HYPERLINKS`, the
+environment and the terminal's own `XTVERSION`, handed to the renderers as
+the per-thread `links::LinkDisplay`, the theme's pattern), while a
+multiplexer, an unnamed terminal, hyperlinks off, a non-web or over-long
+target, a label naming another address and the `/export` text — rendered
+under `links::with_link_display(Spelled, …)` — keep the target written out
+as ` (url)`, a label that reads as its target shown once either way;
+`smoke.sh` Phase 157)
 in `docs/links.md`; the `@` file-path picker (async walk+rank file search below
 the box) in `docs/file-search.md`; the large-paste `[Pasted Content N chars]`
 placeholder (bracketed paste → a compact placeholder, expanded back on send) in
