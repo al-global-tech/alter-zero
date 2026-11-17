@@ -960,6 +960,9 @@ impl TranscriptCache {
             // `message_lines(Role::Assistant, text, width)`, built on the rows
             // kept from the last refresh (`StreamRender::whole`).
             let (fixed, rest) = self.reply.whole(text, width, self.reply_kept);
+            // Final rows only grow while the reply streams: complete lines'
+            // rows never change, and every reset above forgot the kept ones.
+            debug_assert!(fixed >= self.reply_kept, "the reply's final rows shrank");
             out.cell_kept(self.reply_kept, rest, 0);
             self.reply_kept = fixed;
             self.reply_len = text.len();
