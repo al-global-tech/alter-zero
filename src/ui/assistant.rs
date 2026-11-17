@@ -523,6 +523,8 @@ impl AssistantRenderer {
     /// block-layout, fence and highlight state. The first row ever emitted
     /// carries the bullet; the rest are indented under it.
     pub(super) fn feed_line(&mut self, line: &str) -> Vec<Line<'static>> {
+        #[cfg(test)]
+        LINES_FED.with(|fed| fed.set(fed.get() + 1));
         let rows = self.content_rows(line);
         self.stamp(rows)
     }
@@ -1282,4 +1284,19 @@ impl AssistantRenderer {
             })
             .collect()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many source lines [`AssistantRenderer::feed_line`] has rendered
+    /// on this thread — the hook that pins a reply renderer's cost by
+    /// counting it.
+    static LINES_FED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many source lines the markdown renderer has rendered on this thread.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn lines_fed() -> u64 {
+    LINES_FED.with(std::cell::Cell::get)
 }

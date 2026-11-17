@@ -252,6 +252,70 @@ fn transcript_cache_streams_a_reply_without_rerendering_history() {
 }
 
 #[test]
+fn transcript_cache_renders_only_what_a_streaming_reply_added() {
+    // Under the open overlay every chunk re-rendered the whole reply so far
+    // through the markdown renderer and the highlighter — the live tail's
+    // first cell — so a long answer made each refresh cost all of it: Home in
+    // the pager took a median of 121 ms twenty seconds into a fast model's
+    // reply (`docs/input-latency.md`). The reply's settled rows are kept
+    // between refreshes, and a chunk renders the line it lands on.
+    let mut app = transcript_fixture();
+    let mut cache = TranscriptCache::new();
+    app.begin_stream();
+    let body: String = (0..2_000)
+        .map(|i| format!("Line {i} of a long answer, with **bold** and `code` in it.\n"))
+        .collect();
+    app.push_chunk(&body);
+    let _ = cache.line_count(&app, 80);
+    for step in 0..10 {
+        app.push_chunk(&format!("more words {step} "));
+        let before = crate::ui::assistant::lines_fed();
+        let _ = cache.line_count(&app, 80);
+        let fed = crate::ui::assistant::lines_fed() - before;
+        assert!(fed <= 3, "chunk {step} rendered {fed} source lines");
+    }
+    assert_eq!(cache.lines(&app, 80), transcript_lines(&app, 80).as_slice());
+}
+
+#[test]
+fn transcript_cache_agrees_with_a_whole_build_at_every_prefix_of_a_reply() {
+    // The kept rows must never change what the pager shows: every prefix of
+    // the markdown tour — headings, emphasis still open, lists, a fence and
+    // its blank line, a table forming, a rule — streamed under the open
+    // overlay, a retry wiping the reply mid-way and a resize, each page equal
+    // to the one a from-scratch build makes.
+    let doc = crate::stream::MARKDOWN_TOUR;
+    let mut app = transcript_fixture();
+    let mut cache = TranscriptCache::new();
+    app.begin_stream();
+    let mut sent = 0usize;
+    let mut step = 0usize;
+    let mut wiped = false;
+    while sent < doc.len() {
+        let mut end = (sent + 1 + step % 9).min(doc.len());
+        while !doc.is_char_boundary(end) {
+            end += 1;
+        }
+        app.push_chunk(&doc[sent..end]);
+        sent = end;
+        step += 1;
+        let width = if step % 50 < 40 { 80 } else { 52 };
+        assert_eq!(
+            cache.lines(&app, width),
+            transcript_lines(&app, width).as_slice(),
+            "{sent} bytes at {width} columns"
+        );
+        if !wiped && sent > doc.len() / 2 {
+            // A connection lost mid-reply: the attempt is withdrawn and the
+            // reply streams again from nothing (docs/offline.md).
+            let _ = app.withdraw_attempt();
+            sent = 0;
+            wiped = true;
+        }
+    }
+}
+
+#[test]
 fn transcript_cache_backtrack_selection_restyles_without_rerendering() {
     // The Esc-Esc preview reverses the highlighted user message's rows —
     // rows in the *frozen* prefix. Stepping the selection must restyle in

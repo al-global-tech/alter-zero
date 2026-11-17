@@ -120,3 +120,22 @@ get worse the longer they run.
   The profile: `live_reasoning_lines` → `WrapMode::scan_hanging`.
   Fixed by keeping the rows a later delta cannot change —
   `docs/thinking-stream.md` *A long thought costs what it adds*.
+
+### Under the Ctrl+O transcript
+
+`--overlay` measures the pager instead of the composer: it opens Ctrl+O once
+the load has run, then presses **Home** and times it until a word only the
+first message carries paints, presses **End** to follow the load again, and
+repeats. The same release build, same loads:
+
+| Load | Median | p90 | p99 | Worst | CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `text` — 20 s into a long reply | **120.9** | 146.6 | 153.7 | **153.7** | 109% |
+| `think` — 20 s into one long paragraph | 8.2 | 10.8 | 11.5 | 11.5 | 59% |
+| `bash` — a command flooding long lines | 2.4 | 4.3 | 8.7 | 8.7 | 111% |
+
+A long reply streaming under the pager re-rendered the whole reply — every
+line through the markdown renderer and the highlighter — on each refresh.
+Fixed by keeping the reply's final rows between refreshes —
+`docs/tool-view-performance.md` *A streaming reply under the pager*.
+

@@ -125,6 +125,14 @@ release heading when a version is cut.
   a frame wraps only what arrived since the last one
   (`docs/thinking-stream.md`).
 
+- **Ctrl+O keeps up while a long reply streams.** The transcript rendered
+  the whole reply so far through the markdown renderer and the
+  highlighter every time a piece of it arrived, so with Ctrl+O open on a
+  long answer the pager answered keys late: twenty seconds into a fast
+  model's reply, Home took a median of 121 ms to repaint. The reply's
+  finished rows are kept now, and each piece renders only the line it lands
+  on (`docs/tool-view-performance.md`).
+
 - **MCP servers behind a gateway that refuses unnamed clients now connect.**
   Requests to a remote MCP server carried no `User-Agent`, and a gateway's
   stock firewall rules turn such a request away before the server sees it.

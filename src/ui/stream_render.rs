@@ -378,6 +378,47 @@ impl StreamRender {
         self.take_rows(&[], total)
     }
 
+    /// The reply as it would read were it to end at `text` — exactly
+    /// `message_lines(Role::Assistant, text, width)` — for a caller that keeps
+    /// rows between calls (the Ctrl+O transcript's live reply,
+    /// `docs/tool-view-performance.md` *A streaming reply under the pager*).
+    ///
+    /// Returns how many leading rows are final, whatever arrives next — every
+    /// complete line's rows up to the last one with something on it; the blank
+    /// rows after it may yet be trimmed, as [`finish`](Self::finish) trims them
+    /// — and every row past the first `kept`: the final rows not yet taken,
+    /// then the trailing line rendered as a complete one. `kept` must not
+    /// exceed what an earlier call called final. Leaves the stream's state as
+    /// it was (the trailing line renders on a clone), so the reply can keep
+    /// streaming: O(new complete lines + the trailing line + the rows past
+    /// `kept`).
+    #[must_use]
+    pub fn whole(&mut self, text: &str, width: u16, kept: usize) -> (usize, Vec<Line<'static>>) {
+        self.advance(text, width);
+        let fixed = self
+            .frozen
+            .iter()
+            .rposition(|row| !row_is_blank(row))
+            .map_or(0, |last| last + 1);
+        let kept = kept.min(fixed);
+        let mut renderer = self.renderer.clone();
+        let mut rest: Vec<Line<'static>> = self.frozen[kept..].to_vec();
+        rest.extend(renderer.feed_line(&text[self.consumed..]));
+        rest.extend(renderer.flush());
+        // `assistant_lines`'s trim and its bullet home, as `finish` applies
+        // them: the final rows end on a row with something on it, so the trim
+        // never reaches them.
+        if !renderer.in_code() {
+            while rest.last().is_some_and(row_is_blank) {
+                rest.pop();
+            }
+        }
+        if kept == 0 && rest.is_empty() {
+            rest.push(empty_assistant_row(&renderer.bullet, renderer.color));
+        }
+        (fixed, rest)
+    }
+
     /// The rows this render has already handed to scrollback for `text` — the
     /// first `committed` rows of the virtual `frozen ++ tail` concatenation —
     /// re-rendered for a repaint (the Ctrl+O overlay return; see

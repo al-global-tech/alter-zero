@@ -101,6 +101,43 @@ incremental build (the `StreamRender` pattern, applied to the overlay):
   compact rendered transcript of the current conversation (the same order as
   `history` itself); a generation bump drops it wholesale.
 
+### A streaming reply under the pager
+
+The tail is not small when a reply is long. Its first cell is the
+in-progress reply, and the refresh rendered it whole —
+`message_lines(Role::Assistant, text, width)`, every line through the
+markdown renderer and the highlighter — on every chunk, since every chunk
+moves the signature. With Ctrl+O open, a long answer made each refresh cost
+all of it on the loop thread, and the pager answered keys late:
+`scripts/input_latency.py --overlay` (`docs/input-latency.md`) times Home
+until the transcript's top paints, and twenty seconds into a long markdown
+reply streamed at a thousand pieces a second it took a **median of 125 ms and
+a worst of 190 ms** in a release build, the loop at a full core.
+
+The reply is streamed text, which `StreamRender` already renders
+incrementally for the inline view: the rows of every complete source line are
+cached, and only the trailing line is rendered again. So the cache owns one
+for the reply, and `StreamRender::whole` answers what `message_lines` would,
+split in two: how many leading rows are final whatever arrives next — every
+complete line's rows up to the last one with something on it; the blank rows
+after it may still be trimmed, as `finish` trims them — and every row after
+the ones the caller kept, the trailing line rendered on a clone of the
+renderer as if the reply ended now. The refresh keeps the reply's final rows
+in `rows` right after the frozen prefix (`reply_kept`), truncates the tail
+above them, and appends only the rest; the reply's entry is recorded over
+all of its rows (`CellWriter::cell_kept`). Whatever replaces the prefix or the
+reply drops what was kept: the reply landing in history (the prefix grows),
+a new width or theme (the prefix rebuilds), no reply, or a shorter one (a
+withdrawn attempt streaming again, `docs/offline.md`).
+
+A refresh now renders the line the chunk landed on: Home answers in a
+**median of 8.0 ms and a worst of 10.9 ms** on the same load in the debug
+build. `transcript_cache_renders_only_what_a_streaming_reply_added` counts
+the source lines rendered per refresh (`ui::assistant::lines_fed`), and
+`transcript_cache_agrees_with_a_whole_build_at_every_prefix_of_a_reply`
+streams the markdown tour under the cache — a withdrawn attempt and a resize
+mid-way — holding every page to a from-scratch build.
+
 ### Compact rows preserve the warm cache
 
 Retaining expanded ratatui rows made each highlighted token a separate text
@@ -163,7 +200,9 @@ either.
   `…_streams_a_reply_without_rerendering_history`,
   `…_backtrack_selection_restyles_without_rerendering`,
   `…_rebuilds_when_history_is_replaced_at_the_same_length`,
-  `…_warm_prebuilds_so_the_open_renders_nothing` — the incremental behaviour,
+  `…_warm_prebuilds_so_the_open_renders_nothing`,
+  `…_renders_only_what_a_streaming_reply_added`,
+  `…_agrees_with_a_whole_build_at_every_prefix_of_a_reply` — the incremental behaviour,
   each asserting byte-equality with a from-scratch build (`item_renders` /
   `builds` are the test-only counters proving reuse).
 - The pre-existing transcript tests (interleaving, live tail, queued backlog,

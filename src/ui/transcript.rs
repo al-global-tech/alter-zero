@@ -504,6 +504,16 @@ impl<R: RowSink> CellWriter<'_, R> {
         self.rows.push_rows(vec![Line::default()]);
     }
 
+    /// A cell whose first `kept` rows are already the last rows written —
+    /// kept from an earlier build — and `lines` its rows after them.
+    fn cell_kept(&mut self, kept: usize, lines: Vec<Line<'static>>, header: usize) {
+        let at = self.rows.row_count() - kept;
+        let rows = kept + lines.len();
+        self.rows.push_rows(lines);
+        self.walk.cell(self.entries, at, header, rows);
+        self.rows.push_rows(vec![Line::default()]);
+    }
+
     /// A `!` command's live output, joining the header committed above it.
     fn shell_output(&mut self, lines: Vec<Line<'static>>) {
         let (at, rows) = (self.rows.row_count(), lines.len());
@@ -672,6 +682,18 @@ pub struct TranscriptCache {
     /// the prefix for an output that is still the live tail. The tail walks
     /// on from a copy, so every refresh sees it again.
     walk: EntryWalk,
+    /// The in-progress reply, rendered incrementally: the live tail's first
+    /// cell, whose final rows stay in `rows` between refreshes (`reply_kept`
+    /// of them, right after the frozen prefix) so a chunk renders the line it
+    /// lands on rather than the whole reply (`docs/tool-view-performance.md`
+    /// *A streaming reply under the pager*).
+    reply: StreamRender,
+    /// How many of the reply's rows sit in `rows` past the frozen prefix,
+    /// kept from one refresh to the next.
+    reply_kept: usize,
+    /// The reply's length at the last refresh — one shorter now is a new
+    /// reply (a withdrawn attempt streaming again), and nothing kept is its.
+    reply_len: usize,
     /// Test-only: how many refreshes did any rebuild work — so a test can
     /// prove a scroll (unchanged signature) is a cache hit, not a rebuild.
     #[cfg(test)]
@@ -858,6 +880,10 @@ impl TranscriptCache {
             self.rows.truncate(self.frozen_rows);
             self.entries.truncate(self.frozen_entries);
         }
+        // Whatever was kept of the live reply went with the tail: a reply
+        // that landed in history renders as an item now, and a new one starts
+        // clean.
+        self.forget_reply();
         // Append the not-yet-rendered items (all of them after a reset). The
         // generation guarantees the cached prefix is a prefix of `history`.
         for item in app.history.get(self.items.len()..).unwrap_or(&[]) {
@@ -919,15 +945,24 @@ impl TranscriptCache {
     /// going on from the frozen prefix's — so a `!` command's running output
     /// joins the header committed above it.
     fn build_tail(&mut self, app: &App, width: u16) {
+        let reply = app.streaming_text().filter(|text| !text.is_empty());
+        if reply.is_none_or(|text| text.len() < self.reply_len) {
+            // No reply, or a new one: nothing kept is part of it.
+            self.rows.truncate(self.frozen_rows);
+            self.forget_reply();
+        }
         let mut out = CellWriter {
             rows: &mut self.rows,
             entries: &mut self.entries,
             walk: self.walk.clone(),
         };
-        if let Some(text) = app.streaming_text()
-            && !text.is_empty()
-        {
-            out.cell(message_lines(Role::Assistant, text, width), 0);
+        if let Some(text) = reply {
+            // `message_lines(Role::Assistant, text, width)`, built on the rows
+            // kept from the last refresh (`StreamRender::whole`).
+            let (fixed, rest) = self.reply.whole(text, width, self.reply_kept);
+            out.cell_kept(self.reply_kept, rest, 0);
+            self.reply_kept = fixed;
+            self.reply_len = text.len();
         }
         // An open thinking phase, whole (the pager has no row budget, unlike
         // the strip's windowed block) — docs/thinking-stream.md.
@@ -966,6 +1001,14 @@ impl TranscriptCache {
         }
     }
 
+    /// Drop the live reply's incremental state. The caller has already taken
+    /// its kept rows off `rows` (or is about to rebuild everything).
+    fn forget_reply(&mut self) {
+        self.reply.reset();
+        self.reply_kept = 0;
+        self.reply_len = 0;
+    }
+
     /// Rebuild what changed since the last call — nothing when the signature
     /// matches, otherwise the frozen-prefix append + selection restyle + live
     /// tail (see the struct docs).
@@ -976,8 +1019,9 @@ impl TranscriptCache {
         }
         self.expanded = None;
         if !self.ensure_frozen(app, width) {
-            // Only the volatile tail changed: drop it, keep the frozen prefix.
-            self.rows.truncate(self.frozen_rows);
+            // Only the volatile tail changed: drop it, keep the frozen prefix
+            // and the live reply's final rows.
+            self.rows.truncate(self.frozen_rows + self.reply_kept);
             self.entries.truncate(self.frozen_entries);
         }
         self.restyle_selection(app);
