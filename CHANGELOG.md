@@ -116,6 +116,15 @@ release heading when a version is cut.
   the same key appears in a few milliseconds. A grouped search's
   `(12s · 34 lines)` count works the same way (`docs/tool-streaming.md`).
 
+- **Typing stays instant while a model thinks at length.** The thinking
+  block re-wrapped the model's newest paragraph on every frame to show its
+  last three rows, and a model that thinks in one long paragraph made that
+  the whole thought, so typing slowed the longer it thought: twenty seconds
+  into a fast model's think, a typed key took a median of 21 ms to appear,
+  with a core fully busy. Rows that can no longer change are kept now, and
+  a frame wraps only what arrived since the last one
+  (`docs/thinking-stream.md`).
+
 - **MCP servers behind a gateway that refuses unnamed clients now connect.**
   Requests to a remote MCP server carried no `User-Agent`, and a gateway's
   stock firewall rules turn such a request away before the server sees it.

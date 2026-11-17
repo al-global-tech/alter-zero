@@ -111,3 +111,5 @@ get worse the longer they run.
 - **A model thinking in one long paragraph.** The live thinking block wrapped
   the newest paragraph whole on every build, to keep three rows of it.
   The profile: `live_reasoning_lines` → `WrapMode::scan_hanging`.
+  Fixed by keeping the rows a later delta cannot change —
+  `docs/thinking-stream.md` *A long thought costs what it adds*.

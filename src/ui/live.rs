@@ -141,8 +141,12 @@ pub(super) fn preview_lines(
             // the group is up: the status line says the model is thinking
             // and Ctrl+O shows the text (docs/tool-groups.md *Thoughts*).
             trim_preview(group, rows, false)
-        } else if let Some(text) = app.reasoning() {
-            trim_preview(live_reasoning_lines(text, app.pulse(), width), rows, false)
+        } else if let Some(thought) = app.live_thought() {
+            trim_preview(
+                live_reasoning_lines(thought, app.pulse(), width),
+                rows,
+                false,
+            )
         } else if let Some(lines) = stream_preview {
             trim_preview(lines.to_vec(), rows, true)
         } else {

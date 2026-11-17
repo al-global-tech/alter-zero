@@ -906,8 +906,8 @@ pub(super) fn agent_view_preview_lines(
     // and before the reply's — what is genuinely executing is what the user
     // waits on, and the model cannot be streaming a reply while it thinks
     // (the main strip's order, `docs/thinking-stream.md`).
-    if let Some(text) = run.reasoning() {
-        return super::reasoning::live_reasoning_lines(text, pulse, width);
+    if let Some(thought) = run.live_thought() {
+        return super::reasoning::live_reasoning_lines(thought, pulse, width);
     }
     if let Some(lines) = stream_preview {
         return lines.to_vec();

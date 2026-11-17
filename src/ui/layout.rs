@@ -106,8 +106,8 @@ pub fn preview_rows(app: &App, width: u16) -> u16 {
     if group > 0 {
         return u16::try_from(group).unwrap_or(u16::MAX);
     }
-    if let Some(text) = app.reasoning() {
-        let block = super::reasoning::live_reasoning_lines(text, app.pulse(), width);
+    if let Some(thought) = app.live_thought() {
+        let block = super::reasoning::live_reasoning_lines(thought, app.pulse(), width);
         return u16::try_from(block.len()).unwrap_or(u16::MAX);
     }
     // A streaming reply previews the rows scrollback does not hold yet — its
