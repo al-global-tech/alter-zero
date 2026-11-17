@@ -54,6 +54,12 @@ pub struct MatcherGroup {
     /// which file each handler came from.
     #[serde(skip)]
     pub source: Option<PathBuf>,
+    /// Variables every handler of this group is started with — a plugin's
+    /// `CLAUDE_PLUGIN_ROOT`/`PLUGIN_ROOT` and data folder
+    /// (`docs/plugins.md`). Never in the file: [`HooksFile::with_env`]
+    /// stamps them.
+    #[serde(skip)]
+    pub env: Vec<(String, String)>,
 }
 
 /// One handler inside a group.
@@ -126,6 +132,9 @@ pub struct CommandHook {
     pub status_message: Option<String>,
     /// The `hooks.json` it is configured in, when it came from a file.
     pub source: Option<PathBuf>,
+    /// Variables it is started with, set after the session's own — its
+    /// group's ([`MatcherGroup::env`]).
+    pub env: Vec<(String, String)>,
 }
 
 impl CommandHook {
@@ -167,6 +176,16 @@ impl HooksFile {
     pub fn with_source(mut self, path: &Path) -> Self {
         for group in self.hooks.values_mut().flatten() {
             group.source = Some(path.to_path_buf());
+        }
+        self
+    }
+
+    /// This file with `env` set on every group: what a plugin's hooks are
+    /// started with (`docs/plugins.md` *Placeholders*).
+    #[must_use]
+    pub fn with_env(mut self, env: &[(String, String)]) -> Self {
+        for group in self.hooks.values_mut().flatten() {
+            group.env = env.to_vec();
         }
         self
     }
@@ -244,6 +263,7 @@ impl HooksFile {
                 match handler.resolve() {
                     Ok(mut hook) => {
                         hook.source.clone_from(&group.source);
+                        hook.env.clone_from(&group.env);
                         // `"async": true` parses so a config shared with
                         // another tool loads, but every v1 hook is
                         // synchronous. Running it inline is the safe reading
@@ -312,6 +332,7 @@ impl HookHandler {
                 .unwrap_or(CommandHook::DEFAULT_TIMEOUT_SECS),
             status_message: self.status_message.clone(),
             source: None,
+            env: Vec::new(),
         })
     }
 }
@@ -354,6 +375,7 @@ mod tests {
                 timeout_secs: 10,
                 status_message: Some("checking…".to_string()),
                 source: None,
+                env: Vec::new(),
             }]
         );
     }
@@ -747,7 +769,25 @@ mod tests {
                 timeout_secs: 10,
                 status_message: Some("checking…".to_string()),
                 source: None,
+                env: Vec::new(),
             }]
+        );
+    }
+
+    #[test]
+    fn a_groups_env_reaches_every_handler_it_selects() {
+        let env = vec![("PLUGIN_ROOT".to_string(), "/plugins/lint".to_string())];
+        let file = parse(SAMPLE).with_env(&env);
+        let selection = file.select(HookEvent::PreToolUse, Some("bash"));
+        assert!(!selection.handlers.is_empty());
+        assert!(selection.handlers.iter().all(|hook| hook.env == env));
+        assert!(
+            parse(SAMPLE)
+                .select(HookEvent::PreToolUse, Some("bash"))
+                .handlers
+                .iter()
+                .all(|hook| hook.env.is_empty()),
+            "a user's own hooks carry nothing extra"
         );
     }
 

@@ -607,6 +607,7 @@ pub fn install_plugin(
         enabled: true,
         version,
         root,
+        entry: (loaded.format == super::manifest::PluginFormat::Folder).then_some(entry.raw),
     };
     paths.update(|file| {
         file.plugins.insert(id.key(), record.clone());

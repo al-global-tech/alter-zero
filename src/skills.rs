@@ -336,7 +336,12 @@ pub fn render_skill_body(dir: &Path, body: &str) -> String {
     let text = body
         .replace("${CLAUDE_SKILL_DIR}", &dir)
         .replace("${ALTER_ZERO_SKILL_DIR}", &dir);
-    let rendered = format!("Base directory for this skill: {dir}\n\n{text}");
+    capped(format!("Base directory for this skill: {dir}\n\n{text}"))
+}
+
+/// `rendered` cut to [`SKILL_BODY_MAX_BYTES`] on a character boundary, with
+/// the truncation marker when anything was cut.
+fn capped(rendered: String) -> String {
     if rendered.len() <= SKILL_BODY_MAX_BYTES {
         return rendered;
     }
@@ -345,6 +350,61 @@ pub fn render_skill_body(dir: &Path, body: &str) -> String {
         cut -= 1;
     }
     format!("{}{SKILL_TRUNCATION_MARKER}", &rendered[..cut])
+}
+
+/// The header a skill's loaded body opens with — the text a load is
+/// recognised by in a later context (`llm::skill::LoadedSkills`). A plugin's
+/// commands share one folder, so a command's header names its file too:
+/// two commands' headers must never be one header.
+#[must_use]
+pub fn load_header(skill: &SkillMetadata) -> String {
+    let dir = skill.dir.display();
+    match &skill.plugin {
+        Some(origin) if origin.command => {
+            let file = skill
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("Base directory for this skill: {dir}\nInstructions file: {file}\n\n")
+        }
+        _ => format!("Base directory for this skill: {dir}\n\n"),
+    }
+}
+
+/// What a load is tracked by: the skill's folder, or — for a plugin's
+/// command, which shares its folder with the others — its own file.
+#[must_use]
+pub fn load_identity(skill: &SkillMetadata) -> &Path {
+    match &skill.plugin {
+        Some(origin) if origin.command => &skill.path,
+        _ => &skill.dir,
+    }
+}
+
+/// `body` as the model reads it: the [`load_header`], then the body with
+/// `${CLAUDE_SKILL_DIR}`/`${ALTER_ZERO_SKILL_DIR}` and — for a plugin's skill
+/// or command — the plugin placeholders (`${CLAUDE_PLUGIN_ROOT}`,
+/// `${PLUGIN_DATA}`, …) expanded, capped at [`SKILL_BODY_MAX_BYTES`]. A
+/// standalone skill renders exactly as [`render_skill_body`] does.
+#[must_use]
+pub fn render_skill(skill: &SkillMetadata, body: &str) -> String {
+    let dir = skill.dir.display().to_string();
+    let mut text = body
+        .replace("${CLAUDE_SKILL_DIR}", &dir)
+        .replace("${ALTER_ZERO_SKILL_DIR}", &dir);
+    if let Some(origin) = &skill.plugin {
+        text = crate::plugins::PluginVars::new(&origin.root, &origin.data).expand(&text);
+    }
+    capped(format!("{}{text}", load_header(skill)))
+}
+
+/// A plugin skill's or command's body: what follows its frontmatter, or the
+/// whole file when it has none — a command's frontmatter is optional, and a
+/// plugin skill's name is its namespace's, never validated here.
+#[must_use]
+pub fn plugin_skill_body(contents: &str) -> String {
+    frontmatter::split(contents).map_or_else(|| contents.to_string(), |(_, body)| body)
 }
 
 // ===== `$` skill mentions (docs/skill-mentions.md) =====
@@ -390,7 +450,8 @@ pub struct MentionToken {
 /// `[A-Za-z0-9_-]`, so a mention ends at the first punctuation/space and
 /// `$dataviz,` still queries `dataviz`.
 fn is_mention_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+    // `:` and `.` for a plugin's skills: `$acme.tools:fix` (docs/plugins.md).
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')
 }
 
 /// The `$`-skill mention at `cursor` in `text`, if the cursor sits in one.
@@ -984,6 +1045,73 @@ mod tests {
         );
     }
 
+    fn plugin_skill(command: bool) -> SkillMetadata {
+        SkillMetadata {
+            name: "lint:fix".to_string(),
+            description: "Fix.".to_string(),
+            dir: PathBuf::from("/plugins/lint/commands"),
+            path: PathBuf::from("/plugins/lint/commands/fix.md"),
+            plugin: Some(SkillOrigin {
+                root: PathBuf::from("/plugins/lint"),
+                data: PathBuf::from("/data/lint-m"),
+                command,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_standalone_skill_renders_exactly_as_before() {
+        let skill = meta("x", "X.");
+        assert_eq!(
+            render_skill(&skill, "Run ${CLAUDE_SKILL_DIR}/a.sh"),
+            render_skill_body(&skill.dir, "Run ${CLAUDE_SKILL_DIR}/a.sh")
+        );
+        assert_eq!(load_identity(&skill), skill.dir.as_path());
+    }
+
+    #[test]
+    fn a_plugin_skill_expands_its_plugins_placeholders() {
+        let rendered = render_skill(
+            &plugin_skill(false),
+            "Run ${CLAUDE_PLUGIN_ROOT}/fix.sh into ${PLUGIN_DATA}; see ${CLAUDE_SKILL_DIR}",
+        );
+        assert!(
+            rendered.ends_with(
+                "Run /plugins/lint/fix.sh into /data/lint-m; see /plugins/lint/commands"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("${"),
+            "every placeholder expanded: {rendered}"
+        );
+    }
+
+    #[test]
+    fn a_command_is_loaded_by_its_file_not_its_shared_folder() {
+        let command = plugin_skill(true);
+        assert_eq!(
+            load_header(&command),
+            "Base directory for this skill: /plugins/lint/commands\nInstructions file: fix.md\n\n"
+        );
+        assert_eq!(load_identity(&command), command.path.as_path());
+        let rendered = render_skill(&command, "Fix $ARGUMENTS");
+        assert!(rendered.starts_with(&load_header(&command)), "{rendered}");
+        assert!(
+            rendered.ends_with("Fix $ARGUMENTS"),
+            "the body is as written"
+        );
+    }
+
+    #[test]
+    fn a_plugin_body_is_what_follows_an_optional_frontmatter() {
+        assert_eq!(
+            plugin_skill_body("---\ndescription: d\n---\nThe body."),
+            "The body."
+        );
+        assert_eq!(plugin_skill_body("# Just markdown\n"), "# Just markdown\n");
+    }
+
     #[test]
     fn nothing_is_appended_to_a_body() {
         // The retired `Arguments: …` trailer went with the parameter that fed
@@ -1215,6 +1343,16 @@ mod tests {
         // Hyphens and underscores are name characters (skill names use them).
         let t = mention_token("$skill-crea", 11).expect("token");
         assert_eq!(t.query, "skill-crea");
+    }
+
+    #[test]
+    fn mention_token_can_name_a_plugin_skill() {
+        // A plugin's skills are `plugin:skill` and a plugin name may carry a
+        // dot (`acme.tools`), so both continue a mention.
+        let text = "use $acme.tools:fix now";
+        let t = mention_token(text, 19).expect("token");
+        assert_eq!(t.query, "acme.tools:fix");
+        assert_eq!(t.range, 4..19);
     }
 
     #[test]

@@ -28,6 +28,32 @@ use super::config;
 /// its parse, and `(name, enabled)` for each server decided.
 type FileDecisions = (String, mcp::McpFile, Vec<(String, bool)>);
 
+/// An installed plugin's share of what the review decides over
+/// (`docs/plugins.md` *Trust*): its hooks files and its MCP files, under its
+/// plugin's label. A plugin runs code, so its hooks wait for trust and its
+/// servers for approval exactly as a project's do.
+#[derive(Debug, Clone)]
+pub(crate) struct PluginLayer {
+    /// `Plugin {name}` — its sections' scope word on the review's pages.
+    pub(crate) label: String,
+    pub(crate) hooks: Vec<(PathBuf, hooks::HooksFile)>,
+    pub(crate) mcp: Vec<(PathBuf, mcp::McpFile)>,
+}
+
+impl PluginLayer {
+    /// The layers of every loaded plugin in `set`.
+    pub(crate) fn of(set: &alter_zero::plugins::PluginSet) -> Vec<Self> {
+        set.plugins
+            .iter()
+            .map(|plugin| Self {
+                label: format!("{}{}", alter_zero::app::PLUGIN_SCOPE_PREFIX, plugin.id.name),
+                hooks: plugin.hooks.clone(),
+                mcp: plugin.mcp.clone(),
+            })
+            .collect()
+    }
+}
+
 /// A project config file as read at bootstrap: where, the fingerprint of
 /// its bytes, and its parse.
 #[derive(Debug, Clone)]
@@ -98,6 +124,9 @@ pub(crate) struct TrustState {
     /// The project layer; `None` when `ALTER_ZERO_PROJECT_CONFIG` is off or
     /// the cwd resolves to the home directory.
     pub(crate) project: Option<ProjectLayer>,
+    /// The enabled plugins' hooks and servers (`docs/plugins.md`), replaced
+    /// whole whenever the plugins change.
+    plugins: Vec<PluginLayer>,
 }
 
 impl TrustState {
@@ -116,6 +145,7 @@ impl TrustState {
             store_path,
             user_hooks,
             project,
+            plugins: Vec::new(),
         };
         let migrated = state.migrate_legacy().err();
         (state, error.or(migrated))
@@ -153,17 +183,65 @@ impl TrustState {
         })
     }
 
+    /// Replace the plugins' layers — at startup, and whenever `/plugins`
+    /// installs, removes or switches one (`docs/plugins.md`).
+    pub(crate) fn set_plugins(&mut self, plugins: Vec<PluginLayer>) {
+        self.plugins = plugins;
+    }
+
     /// Every hooks file that parsed, with its absolute path and scope word —
-    /// the user's first, the project's after it (the merge's order).
-    fn hook_layers(&self) -> Vec<(String, &hooks::HooksFile, &'static str)> {
+    /// the user's first, the project's after it (the merge's order), then
+    /// each plugin's under its own label.
+    fn hook_layers(&self) -> Vec<(String, &hooks::HooksFile, String)> {
         let mut out = Vec::new();
         if let Some((path, file)) = &self.user_hooks {
-            out.push((path.display().to_string(), file, "User"));
+            out.push((path.display().to_string(), file, "User".to_string()));
         }
         if let Some(file) = self.project.as_ref().and_then(|p| p.hooks.as_ref())
             && let Ok(parsed) = &file.parsed
         {
-            out.push((file.path.display().to_string(), parsed, "Project"));
+            out.push((
+                file.path.display().to_string(),
+                parsed,
+                "Project".to_string(),
+            ));
+        }
+        for plugin in &self.plugins {
+            for (path, file) in &plugin.hooks {
+                out.push((path.display().to_string(), file, plugin.label.clone()));
+            }
+        }
+        out
+    }
+
+    /// Every plugin's MCP files, with their absolute paths — what the
+    /// manager's sources take the plugins' servers from.
+    pub(crate) fn plugin_mcp_files(&self) -> Vec<(&Path, &mcp::McpFile)> {
+        self.plugins
+            .iter()
+            .flat_map(|plugin| plugin.mcp.iter().map(|(path, file)| (path.as_path(), file)))
+            .collect()
+    }
+
+    /// Every MCP file the review decides over: the project's, then each
+    /// plugin's, with its absolute path and — for a plugin's — the label its
+    /// section carries.
+    fn mcp_review_files(&self) -> Vec<(String, &mcp::McpFile, Option<String>)> {
+        let mut out: Vec<(String, &mcp::McpFile, Option<String>)> = self
+            .project
+            .as_ref()
+            .map(|project| {
+                project
+                    .mcp_files()
+                    .into_iter()
+                    .map(|(path, file)| (path.display().to_string(), file, None))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for plugin in &self.plugins {
+            for (path, file) in &plugin.mcp {
+                out.push((path.display().to_string(), file, Some(plugin.label.clone())));
+            }
         }
         out
     }
@@ -226,7 +304,7 @@ impl TrustState {
                 .collect();
             if !items.is_empty() {
                 sections.push(ReviewSection {
-                    scope: Some(scope.to_string()),
+                    scope: Some(scope),
                     path: alter_zero::ui::display_cwd(Path::new(&source), home),
                     items,
                 });
@@ -235,19 +313,13 @@ impl TrustState {
         (!sections.is_empty()).then(|| ReviewPage::new(ReviewKind::Hooks, sections))
     }
 
-    /// Every project server and where it stands (`trust::review_servers`).
+    /// Every project and plugin server and where it stands
+    /// (`trust::review_servers`).
     pub(crate) fn server_reviews(&self) -> Vec<ServerReview> {
-        let Some(project) = &self.project else {
-            return Vec::new();
-        };
-        let files: Vec<(String, &mcp::McpFile)> = project
-            .mcp_files()
-            .into_iter()
-            .map(|(path, file)| (path.display().to_string(), file))
-            .collect();
+        let files = self.mcp_review_files();
         let borrowed: Vec<(&str, &mcp::McpFile)> = files
             .iter()
-            .map(|(path, file)| (path.as_str(), *file))
+            .map(|(path, file, _)| (path.as_str(), *file))
             .collect();
         trust::review_servers(&self.store, &borrowed)
     }
@@ -255,6 +327,11 @@ impl TrustState {
     /// The servers page: the servers the manager holds for the review
     /// (`awaiting`), each under the file declaring it.
     pub(crate) fn mcp_page(&self, awaiting: &[String], home: Option<&Path>) -> Option<ReviewPage> {
+        let labels: Vec<(String, Option<String>)> = self
+            .mcp_review_files()
+            .into_iter()
+            .map(|(path, _, label)| (path, label))
+            .collect();
         let mut sections: Vec<ReviewSection> = Vec::new();
         for review in self.server_reviews() {
             if !awaiting.contains(&review.name) {
@@ -280,7 +357,10 @@ impl TrustState {
             match sections.iter_mut().find(|section| section.path == path) {
                 Some(section) => section.items.push(item),
                 None => sections.push(ReviewSection {
-                    scope: None,
+                    scope: labels
+                        .iter()
+                        .find(|(source, _)| *source == review.source)
+                        .and_then(|(_, label)| label.clone()),
                     path,
                     items: vec![item],
                 }),
@@ -313,13 +393,12 @@ impl TrustState {
         let sources: BTreeSet<&String> = decisions.iter().map(|(source, _, _)| source).collect();
         let mut files: Vec<FileDecisions> = Vec::new();
         for source in sources {
-            let Some(file) = self.project.as_ref().and_then(|project| {
-                project
-                    .mcp_files()
-                    .into_iter()
-                    .find(|(path, _)| path.display().to_string() == *source)
-                    .map(|(_, file)| file.clone())
-            }) else {
+            let Some(file) = self
+                .mcp_review_files()
+                .into_iter()
+                .find(|(path, _, _)| path == source)
+                .map(|(_, file, _)| file.clone())
+            else {
                 continue;
             };
             let named: Vec<(String, bool)> = decisions
@@ -633,10 +712,10 @@ impl Session<'_> {
     /// the caller applies the user file's toggle instead.
     pub(crate) fn set_project_server(&mut self, name: &str, enabled: bool) -> bool {
         let manager = self.mcp.clone();
-        let project = manager
-            .snapshot()
-            .iter()
-            .any(|server| server.name == name && server.scope == mcp::McpScope::Project);
+        let project = manager.snapshot().iter().any(|server| {
+            server.name == name
+                && matches!(server.scope, mcp::McpScope::Project | mcp::McpScope::Plugin)
+        });
         let Some(review) = self.server_reviews_named(name).filter(|_| project) else {
             return false;
         };

@@ -81,7 +81,7 @@ pub(crate) fn load_mcp_sources(cwd: &Path, trust: &super::trust::TrustState) -> 
                 .map(|error| format!("{user_display}: {error}")),
         );
     }
-    let (entries, held_names) = mcp::merge_project_scopes(
+    let (mut entries, held_names) = mcp::merge_project_scopes(
         alter
             .as_ref()
             .map(|(file, display, enabled)| (file, display.as_str(), enabled)),
@@ -90,9 +90,18 @@ pub(crate) fn load_mcp_sources(cwd: &Path, trust: &super::trust::TrustState) -> 
             .map(|(file, display, enabled)| (file, display.as_str(), enabled)),
         user_file.as_ref().map(|file| (file, user_display.as_str())),
     );
+    // The enabled plugins' servers (docs/plugins.md), after the user's and
+    // the project's: their names never shadow either.
+    let (plugin_entries, plugin_held, plugin_errors) = plugin_servers(trust, home.as_deref());
+    errors.extend(plugin_errors);
+    for entry in plugin_entries {
+        if !entries.iter().any(|existing| existing.name == entry.name) {
+            entries.push(entry);
+        }
+    }
     // A held server waits for the review when it is new or changed, and is
     // disabled when the user said so.
-    let held = held_names
+    let mut held: std::collections::BTreeMap<String, McpHold> = held_names
         .into_iter()
         .map(|name| {
             let review = reviews
@@ -106,6 +115,7 @@ pub(crate) fn load_mcp_sources(cwd: &Path, trust: &super::trust::TrustState) -> 
             (name, hold)
         })
         .collect();
+    held.extend(plugin_held);
     // The era cache is retired — a connect re-derives the verdict every
     // time now, so the file only ever misleads (`docs/mcp.md`).
     config::remove_retired_mcp_era_cache();
@@ -134,6 +144,58 @@ pub(crate) fn load_mcp_sources(cwd: &Path, trust: &super::trust::TrustState) -> 
         open_browser: None,
         protected_env,
     }
+}
+
+/// The enabled plugins' servers as the manager takes them
+/// (`docs/plugins.md` *Trust*): named `plugin:<plugin>:<server>`, each held
+/// for the review while new or changed and declined once the user said no,
+/// running only once approved — a plugin is third-party, as a project is.
+/// The third return is their files' parse problems, for the toast.
+pub(crate) fn plugin_servers(
+    trust: &super::trust::TrustState,
+    home: Option<&Path>,
+) -> (
+    Vec<mcp::McpServerEntry>,
+    std::collections::BTreeMap<String, McpHold>,
+    Vec<String>,
+) {
+    let reviews = trust.server_reviews();
+    let mut entries: Vec<mcp::McpServerEntry> = Vec::new();
+    let mut held = std::collections::BTreeMap::new();
+    let mut errors = Vec::new();
+    for (path, file) in trust.plugin_mcp_files() {
+        let source = path.display().to_string();
+        let display = alter_zero::ui::display_cwd(path, home);
+        errors.extend(
+            file.errors
+                .iter()
+                .map(|error| format!("{display}: {error}")),
+        );
+        for (name, config) in &file.servers {
+            if entries.iter().any(|entry| entry.name == *name) {
+                continue;
+            }
+            entries.push(mcp::McpServerEntry {
+                name: name.clone(),
+                config: config.clone(),
+                scope: mcp::McpScope::Plugin,
+                config_path: display.clone(),
+            });
+            let review = reviews
+                .iter()
+                .find(|review| review.source == source && review.name == *name);
+            match review {
+                Some(review) if review.trust.approved() => {}
+                Some(review) if !review.trust.needs_review() => {
+                    held.insert(name.clone(), McpHold::Declined);
+                }
+                _ => {
+                    held.insert(name.clone(), McpHold::Review);
+                }
+            }
+        }
+    }
+    (entries, held, errors)
 }
 
 impl Session<'_> {

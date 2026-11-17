@@ -563,7 +563,7 @@ fn load_hooks(root: &Path, plugin: &mut LoadedPlugin) {
                             .map(|command| plugin.vars.expand(&command));
                     }
                 }
-                let file = file.with_source(&path);
+                let file = file.with_source(&path).with_env(&plugin.vars.env());
                 match plugin.hooks.iter_mut().find(|(p, _)| *p == path) {
                     Some((_, existing)) => *existing = existing.merged(&file),
                     None => plugin.hooks.push((path, file)),

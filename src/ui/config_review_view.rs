@@ -117,14 +117,42 @@ fn headline(page: &ReviewPage) -> String {
             format!("{all} hooks to review · {new} new, {changed} changed")
         }
         (ReviewKind::McpServers, _, 0) => {
-            format!("{} found in this project", counted(all, "new MCP server"))
+            format!(
+                "{} found{}",
+                counted(all, "new MCP server"),
+                servers_home(page)
+            )
         }
         (ReviewKind::McpServers, 0, _) => {
-            format!("{} changed in this project", counted(all, "MCP server"))
+            format!(
+                "{} changed{}",
+                counted(all, "MCP server"),
+                servers_home(page)
+            )
         }
-        (ReviewKind::McpServers, ..) => {
-            format!("{all} MCP servers to review in this project · {new} new, {changed} changed")
-        }
+        (ReviewKind::McpServers, ..) => format!(
+            "{all} MCP servers to review{} · {new} new, {changed} changed",
+            servers_home(page)
+        ),
+    }
+}
+
+/// Where a servers page's servers come from, as the headline says it: the
+/// project's, the plugins' (`docs/plugins.md` *Trust*), or — a page mixing
+/// the two — neither.
+fn servers_home(page: &ReviewPage) -> &'static str {
+    let plugin = |section: &crate::app::ReviewSection| {
+        section
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope.starts_with(crate::app::PLUGIN_SCOPE_PREFIX))
+    };
+    if page.sections.iter().all(plugin) {
+        " in your plugins"
+    } else if page.sections.iter().any(plugin) {
+        ""
+    } else {
+        " in this project"
     }
 }
 

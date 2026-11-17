@@ -907,6 +907,10 @@ pub fn cursor_visible(app: &App) -> bool {
     // exception again.
     if app.hooks_menu.is_some()
         || app.config_review.is_some()
+        || app
+            .plugins_menu
+            .as_ref()
+            .is_some_and(|menu| menu.page != crate::app::PluginsPage::List)
         || app.donate_picker.is_some()
         || app.sponsor_page.is_some()
         || app.export_picker.is_some()
@@ -1175,14 +1179,30 @@ pub fn cursor_position(area: Rect, app: &App) -> (u16, u16) {
             super::theme_view::theme_view_lines(app, area.width, area.height),
             picker.query.as_str(),
         ))
+    } else if let Some(menu) = &app.skills_menu {
+        Some((
+            super::skills_view::skills_view_lines(app, area.width, area.height),
+            menu.query.as_str(),
+        ))
     } else {
-        app.skills_menu.as_ref().map(|menu| {
-            (
-                super::skills_view::skills_view_lines(app, area.width, area.height),
-                menu.query.as_str(),
-            )
-        })
+        // The `/plugins` list's search line (docs/plugins.md) — the `+ Add`
+        // tab's source field too; its detail and confirm pages are menus.
+        app.plugins_menu
+            .as_ref()
+            .filter(|menu| menu.page == crate::app::PluginsPage::List)
+            .map(|menu| {
+                (
+                    super::plugins_view::plugins_view_lines(app, area.width, area.height),
+                    menu.query.as_str(),
+                )
+            })
     };
+    if let Some(menu) = &app.plugins_menu
+        && menu.page != crate::app::PluginsPage::List
+    {
+        let lines = super::plugins_view::plugins_view_lines(app, area.width, area.height);
+        return menu_marker_seat(&lines, area);
+    }
     if let Some((lines, query)) = search_line {
         let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
         let [_, body] = view_split(area, rows);

@@ -49,6 +49,7 @@ mod mascot_motion;
 mod mcp_menu;
 mod model_picker;
 mod permission;
+mod plugins_menu;
 mod queue;
 mod reasoning;
 mod resume;
@@ -69,7 +70,7 @@ mod types;
 mod usage;
 mod views;
 
-pub use self::action::{Action, McpOp};
+pub use self::action::{Action, McpOp, PluginOp};
 pub use self::agent::{
     AGENT_STOPPED_OUTPUT, AgentGroup, AgentGroupEntry, AgentGroupLive, AgentNotice, AgentStop,
 };
@@ -106,13 +107,16 @@ pub use self::mascot_motion::{
 pub use self::mcp_menu::{McpAuthView, McpMenu, McpPage, McpServerAction, server_actions};
 pub use self::model_picker::{ModelLoad, ModelPicker, ProviderList, ProviderLoad};
 pub use self::permission::PermissionPrompt;
+pub use self::plugins_menu::{
+    AddRow, DetailAction, PluginsMenu, PluginsPage, PluginsTab, REMOVE_ACTIONS, detail_actions,
+};
 pub use self::queue::QueuedTurn;
 pub use self::reasoning::Reasoning;
 // Crate-internal: `agents::AgentRun` runs the same reasoning-token snap over
 // its own transcript (`docs/agent-view-streaming.md`).
 pub use self::config_review::{
-    ConfigReview, ItemChange, ReviewAnswer, ReviewChoice, ReviewItem, ReviewKey, ReviewKind,
-    ReviewPage, ReviewSection,
+    ConfigReview, ItemChange, PLUGIN_SCOPE_PREFIX, ReviewAnswer, ReviewChoice, ReviewItem,
+    ReviewKey, ReviewKind, ReviewPage, ReviewSection,
 };
 pub(crate) use self::reasoning::snap_reasoning_tokens;
 pub use self::resume::{ResumeControl, ResumeFilter, ResumePicker, ResumeSort};
@@ -573,6 +577,11 @@ pub struct App {
     /// (page walk, no search) over the boundary-injected server snapshot.
     /// See `docs/mcp.md`.
     pub mcp_menu: Option<McpMenu>,
+    /// The open `/plugins` page; `None` when closed. A composer-replacing
+    /// page in the [`skills_menu`](Self::skills_menu)'s family — tabs over a
+    /// search line and status rows, a detail page of numbered actions —
+    /// over the boundary's catalog snapshot. See `docs/plugins.md`.
+    pub plugins_menu: Option<PluginsMenu>,
     /// The open startup review; `None` when closed. The composer-replacing
     /// page that asks about hooks and project MCP servers before they run,
     /// the [`hooks_menu`](Self::hooks_menu)'s sibling (no text entry) over

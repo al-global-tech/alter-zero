@@ -5,7 +5,7 @@
 //! manager is always looking at live state.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -312,6 +312,58 @@ impl ServerState {
     }
 }
 
+/// One declared server's starting state: its config resolved against the
+/// session's environment once (fixed at launch), and where it stands — held
+/// for the review, switched off by the user, unable to start, or ready to
+/// connect. The review outranks the user's own toggle: a held server may
+/// not run either way, and only an answer in the review (or Enable in
+/// `/mcp`) releases it.
+fn server_state(
+    entry: McpServerEntry,
+    name_problem: Option<String>,
+    disabled: bool,
+    held: Option<McpHold>,
+    auth_path: Option<&Path>,
+    protected: &dyn Fn(&str) -> bool,
+) -> ServerState {
+    let resolved = crate::mcp::resolve_config(
+        &entry.config,
+        entry.scope,
+        &|name| std::env::var(name).ok(),
+        protected,
+    );
+    let has_tokens = resolved
+        .as_ref()
+        .ok()
+        .and_then(McpServerConfig::url)
+        .is_some_and(|url| oauth::load_tokens(auth_path, url).is_some());
+    let blocked = name_problem
+        .clone()
+        .or_else(|| resolved.as_ref().err().cloned());
+    ServerState {
+        status: match (held, blocked) {
+            (Some(McpHold::Review), _) => McpServerStatus::AwaitingReview,
+            (Some(McpHold::Declined), _) => McpServerStatus::Disabled,
+            (None, _) if disabled => McpServerStatus::Disabled,
+            (None, Some(problem)) => McpServerStatus::Failed(problem),
+            (None, None) => McpServerStatus::Pending,
+        },
+        resolved,
+        identity: None,
+        tools: Vec::new(),
+        excluded: Vec::new(),
+        transport: None,
+        last_restart: None,
+        name_problem,
+        has_tokens,
+        challenge: None,
+        generation: 0,
+        relisting: false,
+        relist_again: false,
+        entry,
+    }
+}
+
 struct Inner {
     servers: Vec<ServerState>,
     /// Whether MCP runs at all this session — the `/settings` **MCP** row
@@ -333,6 +385,13 @@ struct Inner {
     /// The id the next sign-in gets.
     next_auth_flow: u64,
     open_browser: fn(&str),
+    /// The session's own credentials' variable names, kept for the servers
+    /// a plugin adds mid-session ([`McpManager::replace_plugin_servers`]).
+    protected_env: std::collections::BTreeSet<String>,
+    /// The last connection generation of each server removed mid-session, so
+    /// one added back under the same name starts past it and a connect still
+    /// in flight for the old one can never land on the new.
+    retired: BTreeMap<String, u64>,
 }
 
 /// The sign-in a manager is running: its id (so a superseded flow ending
@@ -369,48 +428,14 @@ impl McpManager {
             .map(|(entry, name_problem)| {
                 let disabled = sources.disabled.contains(&entry.name);
                 let held = sources.held.get(&entry.name).copied();
-                // The environment is the session's own, fixed at launch, so
-                // one expansion holds for every connect.
-                let resolved = crate::mcp::resolve_config(
-                    &entry.config,
-                    entry.scope,
-                    &|name| std::env::var(name).ok(),
-                    &|name| sources.protected_env.contains(name),
-                );
-                let has_tokens = resolved
-                    .as_ref()
-                    .ok()
-                    .and_then(McpServerConfig::url)
-                    .is_some_and(|url| oauth::load_tokens(auth_path.as_deref(), url).is_some());
-                let blocked = name_problem
-                    .clone()
-                    .or_else(|| resolved.as_ref().err().cloned());
-                ServerState {
-                    // The review outranks the user's own toggle: a held
-                    // server may not run either way, and only an answer in
-                    // the review (or Enable in `/mcp`) releases it. A server
-                    // that can't be connected at all is refused next.
-                    status: match (held, blocked) {
-                        (Some(McpHold::Review), _) => McpServerStatus::AwaitingReview,
-                        (Some(McpHold::Declined), _) => McpServerStatus::Disabled,
-                        (None, _) if disabled => McpServerStatus::Disabled,
-                        (None, Some(problem)) => McpServerStatus::Failed(problem),
-                        (None, None) => McpServerStatus::Pending,
-                    },
-                    resolved,
-                    identity: None,
-                    tools: Vec::new(),
-                    excluded: Vec::new(),
-                    transport: None,
-                    last_restart: None,
-                    name_problem,
-                    has_tokens,
-                    challenge: None,
-                    generation: 0,
-                    relisting: false,
-                    relist_again: false,
+                server_state(
                     entry,
-                }
+                    name_problem,
+                    disabled,
+                    held,
+                    auth_path.as_deref(),
+                    &|name| sources.protected_env.contains(name),
+                )
             })
             .collect();
         Self {
@@ -438,6 +463,8 @@ impl McpManager {
                 auth_flow: None,
                 next_auth_flow: 0,
                 open_browser: sources.open_browser.unwrap_or(open_browser),
+                protected_env: sources.protected_env,
+                retired: BTreeMap::new(),
             })),
             events,
         }
@@ -476,6 +503,83 @@ impl McpManager {
             .map(|s| s.entry.name.clone())
             .collect();
         for name in names {
+            self.spawn_connect(&name);
+        }
+    }
+
+    /// Replace the servers installed plugins declare (`docs/plugins.md`),
+    /// mid-session: every [`McpScope::Plugin`](crate::mcp::McpScope::Plugin)
+    /// server not in `entries` is stopped (a stdio child with it) and
+    /// removed, and each new one is added — held by `held` as a project
+    /// server waiting for the review is, connected otherwise (while MCP is
+    /// on). A server in both is left exactly as it is, so switching one
+    /// plugin never restarts another's servers.
+    pub fn replace_plugin_servers(
+        &self,
+        entries: Vec<McpServerEntry>,
+        held: BTreeMap<String, McpHold>,
+    ) {
+        let connect = {
+            let mut inner = self.lock();
+            let wanted: std::collections::BTreeSet<String> =
+                entries.iter().map(|entry| entry.name.clone()).collect();
+            let mut kept = Vec::new();
+            for mut server in std::mem::take(&mut inner.servers) {
+                let plugin = server.entry.scope == crate::mcp::McpScope::Plugin;
+                if plugin && !wanted.contains(&server.entry.name) {
+                    server.drop_connection();
+                    inner
+                        .retired
+                        .insert(server.entry.name.clone(), server.generation);
+                    inner.held.remove(&server.entry.name);
+                    continue;
+                }
+                kept.push(server);
+            }
+            inner.servers = kept;
+            let mut connect = Vec::new();
+            for entry in entries {
+                if inner.servers.iter().any(|s| s.entry.name == entry.name) {
+                    continue;
+                }
+                let hold = held.get(&entry.name).copied();
+                match hold {
+                    Some(hold) => {
+                        inner.held.insert(entry.name.clone(), hold);
+                    }
+                    None => {
+                        inner.held.remove(&entry.name);
+                    }
+                }
+                let mut names: Vec<&str> = inner
+                    .servers
+                    .iter()
+                    .map(|s| s.entry.name.as_str())
+                    .collect();
+                names.push(&entry.name);
+                let name_problem = crate::mcp::server_name_problems(&names).pop().flatten();
+                let disabled = inner.disabled.contains(&entry.name);
+                let mut state = server_state(
+                    entry,
+                    name_problem,
+                    disabled,
+                    hold,
+                    inner.auth_path.as_deref(),
+                    &|name| inner.protected_env.contains(name),
+                );
+                state.generation = inner
+                    .retired
+                    .get(&state.entry.name)
+                    .map_or(0, |last| last + 1);
+                if state.status == McpServerStatus::Pending {
+                    connect.push(state.entry.name.clone());
+                }
+                inner.servers.push(state);
+            }
+            connect
+        };
+        self.notify(McpEvent::Changed);
+        for name in connect {
             self.spawn_connect(&name);
         }
     }
@@ -1641,6 +1745,57 @@ mod tests {
             },
         );
         (manager, rx)
+    }
+
+    fn plugin_entry(name: &str) -> McpServerEntry {
+        McpServerEntry {
+            scope: McpScope::Plugin,
+            config_path: "~/.alter-zero/plugins/cache/m/p/.mcp.json".to_string(),
+            ..stdio_entry(name)
+        }
+    }
+
+    #[test]
+    fn plugin_servers_are_added_held_and_removed_in_place() {
+        let (manager, _rx) = manager_with(vec![stdio_entry("mine")]);
+        manager.set_active(false);
+        let status = |name: &str| {
+            manager
+                .snapshot()
+                .into_iter()
+                .find(|s| s.name == name)
+                .map(|s| s.status)
+        };
+        manager.replace_plugin_servers(
+            vec![plugin_entry("plugin:p:held"), plugin_entry("plugin:p:free")],
+            [("plugin:p:held".to_string(), McpHold::Review)].into(),
+        );
+        assert_eq!(
+            status("plugin:p:held"),
+            Some(McpServerStatus::AwaitingReview)
+        );
+        assert_eq!(status("plugin:p:free"), Some(McpServerStatus::Off));
+        assert!(
+            manager
+                .awaiting_review()
+                .contains(&"plugin:p:held".to_string())
+        );
+
+        manager.replace_plugin_servers(vec![plugin_entry("plugin:p:free")], BTreeMap::new());
+        assert_eq!(
+            status("plugin:p:held"),
+            None,
+            "a plugin's server goes with it"
+        );
+        assert!(!manager.is_held("plugin:p:held"));
+        assert_eq!(status("plugin:p:free"), Some(McpServerStatus::Off));
+
+        manager.replace_plugin_servers(Vec::new(), BTreeMap::new());
+        assert_eq!(status("plugin:p:free"), None);
+        assert!(
+            status("mine").is_some(),
+            "the user's own server is never touched"
+        );
     }
 
     fn wait_connected(manager: &McpManager, name: &str) {

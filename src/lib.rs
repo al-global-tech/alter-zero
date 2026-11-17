@@ -72,6 +72,10 @@
 //! - [`permission`]  — tool permission requests: the pure prompt vocabulary
 //!   (titles, options, command scopes, session rules) and the gate the backend
 //!   thread blocks on while the user decides (see `docs/permissions.md`).
+//! - [`plugins`]     — plugins: the Agent Plugins, Codex and Claude Code
+//!   manifests, what a plugin root contributes (skills, commands, agents,
+//!   hooks, MCP servers), marketplace catalogs, `plugins.json`, and the
+//!   clone/copy/remove store behind `/plugins` (see `docs/plugins.md`).
 //! - [`project_doc`] — AGENTS.md discovery: codex's project doc collected
 //!   root→cwd under a 32 KiB cap and rendered, one `Contents of {path}`
 //!   block per file, as the `<system-reminder>`'s instructions section (see

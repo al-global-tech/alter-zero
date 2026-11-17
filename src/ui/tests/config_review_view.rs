@@ -1,7 +1,9 @@
 //! The startup review's page (`docs/config-review.md`).
 
 use super::*;
-use crate::app::{ItemChange, ReviewItem, ReviewKey, ReviewKind, ReviewPage, ReviewSection};
+use crate::app::{
+    ItemChange, PLUGIN_SCOPE_PREFIX, ReviewItem, ReviewKey, ReviewKind, ReviewPage, ReviewSection,
+};
 use crate::trust::HookIdentity;
 use crate::ui::theme::{
     REVIEW_DISABLE_LABEL, REVIEW_ENABLE_LABEL, REVIEW_SKIP_LABEL, REVIEW_TRUST_LABEL,
@@ -228,6 +230,24 @@ fn the_titles_count_what_is_new_and_what_changed() {
     find(
         &texts(&review_app(vec![one]), 80, TALL),
         "1 MCP server changed in this project",
+    );
+}
+
+#[test]
+fn a_plugins_servers_are_not_said_to_be_found_in_the_project() {
+    let mut plugin = servers_page();
+    for section in &mut plugin.sections {
+        section.scope = Some(format!("{PLUGIN_SCOPE_PREFIX}lint"));
+    }
+    find(
+        &texts(&review_app(vec![plugin.clone()]), 80, TALL),
+        "2 new MCP servers found in your plugins",
+    );
+    // A page mixing the project's and a plugin's says neither.
+    plugin.sections[0].scope = None;
+    find(
+        &texts(&review_app(vec![plugin]), 80, TALL),
+        "2 new MCP servers found",
     );
 }
 

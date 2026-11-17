@@ -325,6 +325,13 @@ impl Session<'_> {
                 // region collapses back to the composer on the next draw.
             }
             Action::McpOp(op) => self.apply_mcp_op(op),
+            Action::OpenPluginsMenu => self.open_plugins_menu(),
+            Action::ClosePluginsMenu => {
+                // Esc/Ctrl+C dismissed the page: a running operation goes on
+                // (an install half-done would be worse), and its result is
+                // folded in when it lands.
+            }
+            Action::PluginOp(op) => self.apply_plugin_op(op),
             Action::ReviewAnswered(answer) => self.apply_review_answer(answer),
             Action::SetHookTrust {
                 source,
@@ -636,6 +643,11 @@ impl Session<'_> {
             // point); every other page swallows them (docs/mcp.md).
             View::Conversation if self.app.mcp_menu.is_some() => {
                 let _ = self.app.paste_into_mcp_auth(pasted);
+            }
+            // The `/plugins` page: onto its search line — the `+ Add` tab's
+            // source, which is pasted as often as typed (docs/plugins.md).
+            View::Conversation if self.app.plugins_menu.is_some() => {
+                self.app.paste_into_plugins_page(pasted);
             }
             View::Conversation => {
                 self.app.on_paste(pasted);

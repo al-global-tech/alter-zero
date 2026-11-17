@@ -18,18 +18,26 @@
 //! - `source` — the Add field's grammar, and how a marketplace's origin is
 //!   stored.
 //! - `state` — `plugins.json`.
+//! - `set` — the session's enabled plugins, loaded.
+//! - `catalog` — what the `/plugins` page browses, built from the above.
 //! - `store` — the filesystem-and-git half: add, update and remove
 //!   marketplaces; install, uninstall, enable and disable plugins.
 
+mod catalog;
 mod components;
 mod expand;
 mod id;
 mod manifest;
 mod marketplace;
+mod set;
 mod source;
 mod state;
 mod store;
 
+pub use self::catalog::{
+    CatalogMarketplace, CatalogPlugin, ComponentSummary, MarketplaceKind, PluginCatalog,
+    PluginState, SUGGESTED_MARKETPLACES, Suggestion, build_catalog,
+};
 pub use self::components::{LoadedPlugin, load_plugin, server_name};
 pub use self::expand::{DATA_ENV, PluginVars, ROOT_ENV};
 pub use self::id::{
@@ -46,6 +54,7 @@ pub use self::marketplace::{
     CATALOG_PATHS, EntrySource, Marketplace, MarketplaceEntry, catalog_root, find_catalog,
     github_shorthand, github_url, normalize_git_url, parse_marketplace,
 };
+pub use self::set::PluginSet;
 pub use self::source::MarketplaceSource;
 pub use self::state::{InstalledRecord, MarketplaceRecord, PluginsFile, update_file};
 pub use self::store::{

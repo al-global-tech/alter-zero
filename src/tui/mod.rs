@@ -103,6 +103,7 @@ pub(crate) mod mcp;
 pub(crate) mod mcp_cli;
 pub(crate) mod models;
 pub(crate) mod permission;
+pub(crate) mod plugins;
 pub(crate) mod recorder;
 pub(crate) mod resume;
 pub(crate) mod secrets;
@@ -265,6 +266,11 @@ pub(crate) struct Session<'t> {
     usage_tx: tokio::sync::mpsc::UnboundedSender<usage::UsageResult>,
     usage_rx: tokio::sync::mpsc::UnboundedReceiver<usage::UsageResult>,
     usage_cancel: Option<CancelToken>,
+    /// The `/plugins` page's worker reports (`docs/plugins.md`) — adds,
+    /// updates, removals, installs — and the running one's cancel token.
+    plugins_tx: tokio::sync::mpsc::UnboundedSender<plugins::PluginOpResult>,
+    plugins_rx: tokio::sync::mpsc::UnboundedReceiver<plugins::PluginOpResult>,
+    plugins_cancel: Option<CancelToken>,
     /// The probe's sender is kept because a probe is spawned more than
     /// once: at bootstrap, and by a resume whose recorded model has facts
     /// this session never learned (`docs/session-model.md`).
@@ -380,6 +386,14 @@ pub(crate) struct Session<'t> {
     /// as a toast — [`reported_skill_errors`](Self::reported_skill_errors)'s
     /// twin, one feature over (`alter_zero::subagents::unreported_errors`).
     reported_agent_errors: std::collections::BTreeSet<std::path::PathBuf>,
+    /// The enabled plugins, loaded (`docs/plugins.md`) — the skills and
+    /// agents walks' plugin share, re-read at every turn start.
+    plugins: alter_zero::plugins::PluginSet,
+    /// Where plugins live; `None` without a config home.
+    plugin_paths: Option<alter_zero::plugins::PluginPaths>,
+    /// The plugin problems already toasted, so the per-turn re-read says each
+    /// once ([`reported_skill_errors`](Self::reported_skill_errors)'s rule).
+    reported_plugin_errors: std::collections::BTreeSet<String>,
     /// Mirrors history to the `/resume` rollout file (`docs/resume.md`).
     recorder: SessionRecorder,
     /// The cross-session input history (`docs/history-persistence.md`).

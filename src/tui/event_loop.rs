@@ -1,12 +1,13 @@
 //! The async event loop: a `select!` over every source that can wake the app.
 //!
-//! Eleven sources fan onto one thread — terminal input, the streamed reply,
+//! Every source fans onto one thread — terminal input, the streamed reply,
 //! coalesced draw ticks, `@` file-search results, finished Ctrl+V clipboard
-//! reads, the `/login` sign-in worker, `/model` list fetches, the startup
-//! capability probe, background-shell events, subagent events, MCP server
-//! events and the telemetry ping's report. `select!` polls its branches in
-//! randomized order, so input and draws can't starve each other — the
-//! round-robin fairness codex builds explicitly.
+//! reads, the `/login` sign-in worker, `/usage` reads, the `/plugins`
+//! worker, `/model` list fetches, the startup capability probe,
+//! background-shell events, subagent events, MCP server events, the
+//! telemetry ping's report and the update check's. `select!` polls its
+//! branches in randomized order, so input and draws can't starve each other
+//! — the round-robin fairness codex builds explicitly.
 //!
 //! Every branch is one call on the [`Session`] that owns both ends of all the
 //! channels, then [`Session::after_iteration`] for the loop-bottom bookkeeping.
@@ -28,7 +29,7 @@
 //! keyboard / resize ──► EventStream ─┐
 //! reply backend ─────► tokio mpsc ───┼─► select! ─► Session::on_* ─► schedule_frame
 //! frame scheduler ───► draw-tick ────┤
-//! file / image / model workers ──────┤
+//! file / image / model / plugins ────┤
 //! background shells + subagents ─────┘
 //!                                    └─ turn active? re-arm a frame in 32ms
 //! ```
@@ -96,6 +97,10 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
 
             // 5c. One subscription's `/usage` read (docs/usage.md).
             Some(result) = session.usage_rx.recv() => session.on_usage_result(result),
+
+            // 5d. A `/plugins` operation finished on its worker — an add, an
+            //     update, an install (docs/plugins.md *While something runs*).
+            Some(result) = session.plugins_rx.recv() => session.on_plugin_result(result),
 
             // 6. A finished `/model` fetch from one provider's worker thread.
             Some(fetch) = session.model_rx.recv() => session.on_model_fetch(fetch),

@@ -1546,6 +1546,102 @@ pub(super) const SKILLS_NONE_FOUND: &str = "No skills found. Add one at:";
 pub(super) const SKILLS_SESSION_OFF: &str =
     "Skills are off for this session — turn them on in /settings";
 
+// --- the /plugins page (docs/plugins.md). Codex's tabbed popup in the
+// /skills page's dress: the same frame, `❯` search line, status marks and
+// counter, plus a tab strip whose current tab is the ask modal's chip, and a
+// detail page in the /mcp detail page's shape. Every colour is an alias. ---
+
+/// The page's title, in the pages' one title dress.
+pub(super) const PLUGINS_TITLE: &str = "Plugins";
+
+/// The status column's marks: `✔` (installed, on — the one green mark, as
+/// on `/skills`), `◯` (installed, off), `+` (listed, installable), `·`
+/// (listed, a source this build cannot install), `✗` (installed, broken).
+pub(super) const PLUGINS_ENABLED_MARK: &str = LOGIN_CONFIGURED_MARK;
+pub(super) const PLUGINS_DISABLED_MARK: &str = LOGIN_UNCONFIGURED_MARK;
+pub(super) const PLUGINS_AVAILABLE_MARK: &str = "+";
+pub(super) const PLUGINS_UNSUPPORTED_MARK: &str = "·";
+pub(super) const PLUGINS_BROKEN_MARK: &str = "✗";
+
+/// The status column's words, beside their marks.
+pub(super) const PLUGINS_ENABLED: &str = "enabled";
+pub(super) const PLUGINS_DISABLED: &str = "disabled";
+pub(super) const PLUGINS_AVAILABLE: &str = "available";
+pub(super) const PLUGINS_UNSUPPORTED: &str = "unsupported";
+pub(super) const PLUGINS_BROKEN: &str = "error";
+
+/// The gap between a row's columns.
+pub(super) const PLUGINS_COLUMN_GAP: usize = 2;
+
+/// The tab strip's overflow marks, dim, when it scrolls around its current
+/// tab — Codex's `‹`/`›`.
+pub(super) const PLUGINS_TAB_MORE_LEFT: &str = "‹ ";
+pub(super) const PLUGINS_TAB_MORE_RIGHT: &str = " ›";
+
+/// The key hints: the list's, a git marketplace tab's lead (Ctrl+U/Ctrl+R),
+/// a folder marketplace's, the `+ Add` tab's, and the detail and confirm
+/// pages'.
+pub(super) const PLUGINS_HINT: &str = "←/→ tabs · enter details · space on/off · esc close";
+pub(super) const PLUGINS_GIT_HINT: &str = "ctrl+u update · ctrl+r remove · ";
+pub(super) const PLUGINS_FOLDER_HINT: &str = "ctrl+r remove · ";
+pub(super) const PLUGINS_ADD_HINT: &str = "←/→ tabs · type a source · enter add · esc close";
+pub(super) const PLUGINS_DETAIL_HINT: &str = "↑/↓ choose · enter select · esc back";
+
+/// The `+ Add` tab's header line, and what its typed row says.
+pub(super) const PLUGINS_ADD_SUBTITLE: &str =
+    "Type owner/repo, a git URL or a local folder holding a catalog — or pick a suggestion";
+pub(super) const PLUGINS_ADD_TYPED: &str = "Press Enter to add this marketplace";
+
+/// The placeholders an empty list shows in its rows' place.
+pub(super) const PLUGINS_NO_MARKETPLACES: &str =
+    "No marketplaces yet — open + Add: two public catalogs are one Enter away";
+pub(super) const PLUGINS_NONE_INSTALLED: &str =
+    "Nothing installed yet — pick a plugin on All or a marketplace's tab";
+pub(super) const PLUGINS_NO_MATCH: &str = "No plugins match";
+pub(super) const PLUGINS_EMPTY_MARKETPLACE: &str = "This marketplace lists no plugins";
+
+/// The note under the header while the plugin system is off.
+pub(super) const PLUGINS_OFF: &str =
+    "Plugins are off for this session (ALTER_ZERO_PLUGINS) — nothing listed here loads";
+
+/// The warning on a plugin not yet installed — Claude Code's, in this app's
+/// words.
+pub(super) const PLUGINS_TRUST_WARNING: &str =
+    "Plugins can run code on your computer. Install only plugins you trust.";
+
+/// The detail page's fact column: wide enough for its longest label.
+pub(super) const PLUGINS_FACT_COL: usize = 17;
+
+/// The current tab's chip: the ask modal's (accent ground, on-accent ink).
+pub(super) fn plugins_tab_current_bg() -> Color {
+    ask_chip_current_bg()
+}
+
+/// The current tab's ink.
+pub(super) fn plugins_tab_current_fg() -> Color {
+    ask_chip_current_fg()
+}
+
+/// A header line saying an operation is under way.
+pub(super) fn plugins_busy_color() -> Color {
+    model_selected_color()
+}
+
+/// The notice a finished operation leaves (`acme added — …`).
+pub(super) fn plugins_notice_color() -> Color {
+    model_active_color()
+}
+
+/// The trust warning.
+pub(super) fn plugins_warning_color() -> Color {
+    ask_warning_color()
+}
+
+/// A broken plugin's mark and word, an add's failure, a problem row.
+pub(super) fn plugins_error_color() -> Color {
+    toast_error_color()
+}
+
 // --- the inline /mascot picker (docs/mascot.md). The /theme picker's
 // layout over the mascot catalog: the family's header, frame and `❯` search
 // line, the rows with the family's `→`, and the live banner preview, drawn by

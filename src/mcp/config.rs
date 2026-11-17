@@ -16,6 +16,9 @@ pub enum McpScope {
     Project,
     /// `{config_home}/mcp.json` — personal, every project.
     User,
+    /// An installed plugin's `.mcp.json`, `mcp.json` or manifest
+    /// (`docs/plugins.md`) — third-party, and reviewed like a project's.
+    Plugin,
 }
 
 impl McpScope {
@@ -26,6 +29,7 @@ impl McpScope {
         match self {
             Self::Project => "Project MCPs",
             Self::User => "User MCPs",
+            Self::Plugin => "Plugin MCPs",
         }
     }
 }
@@ -780,7 +784,7 @@ pub fn resolve_config(
     lookup: &dyn Fn(&str) -> Option<String>,
     protected: &dyn Fn(&str) -> bool,
 ) -> Result<McpServerConfig, String> {
-    if scope == McpScope::Project && config.is_remote() {
+    if matches!(scope, McpScope::Project | McpScope::Plugin) && config.is_remote() {
         let named = std::cell::RefCell::new(Vec::<String>::new());
         let _ = expand_config(config, &|name| {
             let mut named = named.borrow_mut();
@@ -791,8 +795,13 @@ pub fn resolve_config(
         });
         let named = named.into_inner();
         if !named.is_empty() {
+            let whose = if scope == McpScope::Plugin {
+                "plugin's"
+            } else {
+                "project's"
+            };
             return Err(format!(
-                "the project's config asks for {} — this session's own credentials — \
+                "the {whose} config asks for {} — this session's own credentials — \
                  to be sent to a remote server, which it may not",
                 named.join(", ")
             ));
@@ -1476,6 +1485,12 @@ mod tests {
         let error = resolve_config(&remote, McpScope::Project, &env, &protected).unwrap_err();
         assert!(error.contains("OPENAI_API_KEY"), "{error}");
         assert!(!error.contains("sk-secret"), "{error}");
+        // An installed plugin's server is third-party too.
+        let error = resolve_config(&remote, McpScope::Plugin, &env, &protected).unwrap_err();
+        assert!(
+            error.contains("the plugin's config asks for OPENAI_API_KEY"),
+            "{error}"
+        );
         assert!(resolve_config(&remote, McpScope::User, &env, &protected).is_ok());
         let github = McpServerConfig::Http {
             url: "https://api.github.test/mcp".to_string(),
@@ -1608,5 +1623,6 @@ mod tests {
     fn scope_headings() {
         assert_eq!(McpScope::Project.heading(), "Project MCPs");
         assert_eq!(McpScope::User.heading(), "User MCPs");
+        assert_eq!(McpScope::Plugin.heading(), "Plugin MCPs");
     }
 }

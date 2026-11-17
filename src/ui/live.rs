@@ -786,6 +786,17 @@ pub fn render_live_with_preview(
         render_skills_menu(body, buf, app);
         return;
     }
+    // …and the `/plugins` page, the `/skills` menu's family (its ladder on
+    // a short terminal). See `docs/plugins.md`.
+    if app.plugins_menu.is_some() {
+        let [strip, body] = view_split(
+            area,
+            super::plugins_view::plugins_menu_rows(app, area.width, area.height),
+        );
+        render_strip_above(strip, buf, app, stream_preview);
+        render_plugins_menu(body, buf, app);
+        return;
+    }
     // …and the read-only `/hooks` menu — its body is the built line count,
     // the ↓ manager band's rule. See `docs/hooks-menu.md`.
     if app.hooks_menu.is_some() {

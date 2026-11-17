@@ -64,6 +64,11 @@ pub enum ItemChange {
     Parts(Vec<String>),
 }
 
+/// The scope word a plugin's section carries (`Plugin lint`) — what tells a
+/// plugin's servers from a project's in the page's headline
+/// (`docs/plugins.md` *Trust*).
+pub const PLUGIN_SCOPE_PREFIX: &str = "Plugin ";
+
 /// The items one file contributes, under its heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSection {

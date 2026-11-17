@@ -372,6 +372,17 @@ pub enum Action {
     /// threads, completions re-inject the snapshot via the MCP event
     /// channel. See `docs/mcp.md`.
     McpOp(McpOp),
+    /// `/plugins`: build the catalog snapshot (`plugins::build_catalog`) and
+    /// hand it to [`App::open_plugins_menu`]. See `docs/plugins.md`.
+    OpenPluginsMenu,
+    /// The `/plugins` page was dismissed: [`App::plugins_menu`] is already
+    /// cleared; the loop just repaints the collapsed region.
+    ClosePluginsMenu,
+    /// One of the `/plugins` page's operations, carried out at the boundary
+    /// (`tui::plugins`): switching a plugin on or off at once, everything
+    /// that touches git or copies a plugin on a worker thread whose result
+    /// re-injects the catalog. See `docs/plugins.md`.
+    PluginOp(PluginOp),
     /// `/login` from an idle composer: open the inline API-key onboarding flow.
     /// The *loop* builds the provider choices (which need boundary key
     /// resolution to mark the already-configured ones) and hands them to
@@ -502,6 +513,26 @@ pub enum Action {
 /// One `/mcp` operation ([`Action::McpOp`]) — the typed vocabulary the menu
 /// dispatches and `tui::mcp::Session::apply_mcp_op` carries out against the
 /// live manager. See `docs/mcp.md`.
+/// What the `/plugins` page asks the boundary to do (`docs/plugins.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginOp {
+    /// Install `plugin` from `marketplace`, and turn it on.
+    Install { marketplace: String, plugin: String },
+    /// Uninstall a plugin.
+    Uninstall(crate::plugins::PluginId),
+    /// Turn an installed plugin on or off.
+    SetEnabled {
+        id: crate::plugins::PluginId,
+        enabled: bool,
+    },
+    /// Add the marketplace the Add field (or a suggestion) names.
+    AddMarketplace(String),
+    /// Fetch a git marketplace again and reinstall its plugins.
+    UpdateMarketplace(String),
+    /// Remove a marketplace and uninstall its plugins.
+    RemoveMarketplace(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpOp {
     /// Re-connect one server (the detail page's `Reconnect`, and `Enable`'s

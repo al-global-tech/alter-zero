@@ -801,6 +801,7 @@ impl CommandHooks {
         };
         let cwd = self.cwd.clone();
         let project_dir = self.project_dir.clone();
+        let env = handler.env.clone();
         let spawned = subprocess::spawn_shell_with(
             self.detach_helper.as_deref(),
             &handler.command,
@@ -808,6 +809,11 @@ impl CommandHooks {
                 cmd.stdin(std::process::Stdio::piped()).current_dir(&cwd);
                 for var in PROJECT_DIR_VARS {
                     cmd.env(var, &project_dir);
+                }
+                // A plugin's hooks get its folders, set last so a plugin
+                // cannot point another one's elsewhere (docs/plugins.md).
+                for (key, value) in &env {
+                    cmd.env(key, value);
                 }
             },
         );

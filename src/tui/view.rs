@@ -808,6 +808,10 @@ fn live_region_height(app: &App, screen: ratatui::layout::Rect) -> u16 {
     if let Some(height) = ui::skills_menu_height(app, screen.width, screen.height) {
         return height;
     }
+    // The `/plugins` page, likewise (docs/plugins.md).
+    if let Some(height) = ui::plugins_menu_height(app, screen.width, screen.height) {
+        return height;
+    }
     // The read-only `/hooks` menu, likewise (docs/hooks-menu.md).
     if let Some(height) = ui::hooks_menu_height(app, screen.width, screen.height) {
         return height;

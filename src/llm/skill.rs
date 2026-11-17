@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use super::tools::{ToolCallRequest, ToolOutcome};
 use super::{ChatMessage, MessageContent};
 use crate::skills::{
-    SKILL_FILE_NAME, SKILL_LOADED_DISPLAY, SkillError, SkillMetadata, SkillRegistry, parse_skill,
-    render_skill_body,
+    SKILL_FILE_NAME, SKILL_LOADED_DISPLAY, SkillError, SkillMetadata, SkillRegistry, load_header,
+    load_identity, parse_skill, plugin_skill_body, render_skill,
 };
 
 /// The built-in skills the binary carries, as `<name>/SKILL.md` → its bytes.
@@ -353,9 +353,10 @@ impl LoadedSkills {
             .snapshot()
             .into_iter()
             .map(|skill| {
-                let header = render_skill_body(&skill.dir, "");
+                // A command's header names its file: commands share a folder.
+                let header = load_header(&skill);
                 let redacted = secrets.map(|secrets| secrets.redact(&header));
-                (skill.dir, header, redacted)
+                (load_identity(&skill).to_path_buf(), header, redacted)
             })
             .collect();
         let mut loaded = Self::default();
@@ -416,7 +417,7 @@ pub fn run_skill_tool(
     let Some(skill) = registry.find(&args.skill) else {
         return ToolOutcome::error(unknown_skill_message(&args.skill, &registry.names()));
     };
-    if loaded.directories.contains(&skill.dir) {
+    if loaded.directories.contains(load_identity(&skill)) {
         return ToolOutcome::ok(format!(
             "Skill {} is already loaded. Follow its instructions; do not load it again.",
             skill.name
@@ -433,14 +434,25 @@ pub fn run_skill_tool(
     };
     // Read fresh on the first load into this context. A failed read or parse
     // must remain retryable; only a successfully rendered body marks a load.
-    let body = match parse_skill(&contents, &skill.name) {
-        Ok(parsed) => parsed.body,
-        Err(err) => {
-            return ToolOutcome::error(format!("Skill {} could not be loaded: {err}", skill.name));
+    // A plugin's skill is named by its namespace and a command's frontmatter
+    // is optional, so neither is re-validated as a standalone `SKILL.md`.
+    let body = if skill.plugin.is_some() {
+        plugin_skill_body(&contents)
+    } else {
+        match parse_skill(&contents, &skill.name) {
+            Ok(parsed) => parsed.body,
+            Err(err) => {
+                return ToolOutcome::error(format!(
+                    "Skill {} could not be loaded: {err}",
+                    skill.name
+                ));
+            }
         }
     };
-    let rendered = render_skill_body(&skill.dir, &body);
-    loaded.directories.insert(skill.dir);
+    let rendered = render_skill(&skill, &body);
+    loaded
+        .directories
+        .insert(load_identity(&skill).to_path_buf());
     ToolOutcome::ok(SKILL_LOADED_DISPLAY).with_context(rendered)
 }
 
@@ -458,6 +470,7 @@ fn unknown_skill_message(wanted: &str, available: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skills::render_skill_body;
 
     fn write_skill(root: &Path, name: &str, contents: &str) {
         let dir = root.join(name);
@@ -679,6 +692,139 @@ mod tests {
             run_skill_tool(&registry, &mut loaded, &request)
                 .context
                 .is_none()
+        );
+    }
+
+    /// A plugin's skill or command over `path`, from the plugin at `root`.
+    fn plugin_skill(
+        name: &str,
+        dir: &Path,
+        path: &Path,
+        root: &Path,
+        command: bool,
+    ) -> SkillMetadata {
+        SkillMetadata {
+            name: name.to_string(),
+            description: "d".to_string(),
+            dir: dir.to_path_buf(),
+            path: path.to_path_buf(),
+            plugin: Some(crate::skills::SkillOrigin {
+                root: root.to_path_buf(),
+                data: PathBuf::from("/data/p"),
+                command,
+            }),
+        }
+    }
+
+    #[test]
+    fn two_commands_in_one_folder_load_separately_with_the_plugin_root_expanded() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let commands = tmp.path().join("commands");
+        std::fs::create_dir_all(&commands).expect("mkdir");
+        std::fs::write(
+            commands.join("commit.md"),
+            "Run ${CLAUDE_PLUGIN_ROOT}/commit.sh with $ARGUMENTS",
+        )
+        .expect("write");
+        std::fs::write(
+            commands.join("push.md"),
+            "---\ndescription: Push.\n---\nPush it.",
+        )
+        .expect("write");
+        let registry = SkillRegistry::new(vec![
+            plugin_skill(
+                "p:commit",
+                &commands,
+                &commands.join("commit.md"),
+                tmp.path(),
+                true,
+            ),
+            plugin_skill(
+                "p:push",
+                &commands,
+                &commands.join("push.md"),
+                tmp.path(),
+                true,
+            ),
+        ]);
+        let mut loaded = LoadedSkills::default();
+        let commit_call = call(r#"{"skill":"p:commit"}"#);
+        let first = run_skill_tool(&registry, &mut loaded, &commit_call);
+        let body = first.context.expect("the command's body");
+        assert!(
+            body.ends_with(&format!(
+                "Run {}/commit.sh with $ARGUMENTS",
+                tmp.path().display()
+            )),
+            "{body}"
+        );
+        let second = run_skill_tool(&registry, &mut loaded, &call(r#"{"skill":"p:push"}"#));
+        assert!(
+            second
+                .context
+                .as_deref()
+                .is_some_and(|b| b.ends_with("Push it.")),
+            "a sibling command is not 'already loaded': {:?}",
+            second.context
+        );
+        assert!(
+            run_skill_tool(&registry, &mut loaded, &commit_call)
+                .context
+                .is_none(),
+            "the same command twice is"
+        );
+        // Recovered from context, each command is recognised by its own file.
+        let messages = vec![
+            ChatMessage::assistant_tool_calls(
+                "",
+                vec![super::super::ToolCallSpec::function(
+                    "c",
+                    "skill",
+                    &commit_call.arguments,
+                )],
+            ),
+            ChatMessage::tool_result("c", &body),
+        ];
+        let mut recovered = LoadedSkills::from_messages(&registry, &messages, None);
+        assert!(
+            run_skill_tool(&registry, &mut recovered, &commit_call)
+                .context
+                .is_none()
+        );
+        assert!(
+            run_skill_tool(&registry, &mut recovered, &call(r#"{"skill":"p:push"}"#))
+                .context
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_namespaced_plugin_skill_loads_without_a_frontmatter_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("skills/fix");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("SKILL.md"), "---\ndescription: Fix.\n---\nFix it.")
+            .expect("write");
+        let registry = SkillRegistry::new(vec![plugin_skill(
+            "p:fix",
+            &dir,
+            &dir.join("SKILL.md"),
+            tmp.path(),
+            false,
+        )]);
+        let outcome = run_skill_tool(
+            &registry,
+            &mut LoadedSkills::default(),
+            &call(r#"{"skill":"p:fix"}"#),
+        );
+        assert!(outcome.ok, "{outcome:?}");
+        assert!(
+            outcome
+                .context
+                .as_deref()
+                .is_some_and(|b| b.ends_with("Fix it.")),
+            "{:?}",
+            outcome.context
         );
     }
 

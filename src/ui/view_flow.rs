@@ -223,6 +223,12 @@ fn flow_page(app: &App, width: u16, term_height: u16) -> Option<FlowPage> {
             term_height,
         ));
     }
+    if app.plugins_menu.is_some() {
+        return Some(FlowPage::framed(
+            super::plugins_view::plugins_view_lines(app, width, term_height),
+            term_height,
+        ));
+    }
     if app.hooks_menu.is_some() {
         return Some(FlowPage::framed(
             super::hooks_view::hooks_view_lines(app, width),

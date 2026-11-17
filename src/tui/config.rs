@@ -952,6 +952,29 @@ fn env_flag_set(name: &str) -> Option<bool> {
     })
 }
 
+// ===== plugins (docs/plugins.md) =====
+
+/// Where plugins live: `plugins.json` and the `plugins/` folder beside it —
+/// the config home's, or wherever `ALTER_ZERO_PLUGINS_FILE` moves the file
+/// (its folder follows it, which is how a smoke phase stays hermetic).
+/// `None` with neither: plugins need somewhere to be installed to.
+pub(crate) fn plugin_paths() -> Option<alter_zero::plugins::PluginPaths> {
+    if let Some(file) = std::env::var_os("ALTER_ZERO_PLUGINS_FILE").filter(|v| !v.is_empty()) {
+        let file = PathBuf::from(file);
+        let dir = file
+            .parent()
+            .map_or_else(|| PathBuf::from("plugins"), |parent| parent.join("plugins"));
+        return Some(alter_zero::plugins::PluginPaths::new(file, dir));
+    }
+    config_home().map(|home| alter_zero::plugins::PluginPaths::under(&home))
+}
+
+/// Is the plugin system on? `ALTER_ZERO_PLUGINS` falsy turns it off: no
+/// plugin loads, and `/plugins` says why.
+pub(crate) fn plugins_on() -> bool {
+    env_flag("ALTER_ZERO_PLUGINS")
+}
+
 // ===== the `/settings` menu's persisted knobs (docs/settings.md) =====
 
 /// The `/settings` file path (`{config_home}/settings.json`) — its own file

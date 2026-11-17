@@ -35,6 +35,11 @@ pub struct InstalledRecord {
     /// Its root: the installed copy, or — for a local marketplace's own
     /// plugin — its folder, loaded in place.
     pub root: PathBuf,
+    /// The marketplace entry standing in for the manifest of a plugin that
+    /// ships none (Claude Code's `strict: false`), as JSON — kept so that
+    /// loading the plugin never re-reads a catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
 
 /// The whole file.
@@ -139,6 +144,7 @@ mod tests {
             enabled: true,
             version: Some("1.0.0".to_string()),
             root: PathBuf::from(root),
+            entry: None,
         }
     }
 

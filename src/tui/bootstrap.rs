@@ -275,14 +275,21 @@ impl<'t> Session<'t> {
         // *second* launch would be missing from exactly the session that just
         // installed the app. Never clobbers an edited copy, and skipped
         // entirely when ALTER_ZERO_SKILLS_DIR replaced the roots.
+        // The installed plugins (docs/plugins.md), loaded before the skills
+        // and agents walks and the review, so each takes its plugin share
+        // from the same set. A `plugins.json` that will not parse turns
+        // plugins off for the session, loudly, rather than being guessed at.
+        let plugin_paths = config::plugin_paths();
+        let (plugins, plugins_error) = super::plugins::load_plugin_set(plugin_paths.as_ref());
         let mut skill_errors = match alter_zero::llm::skill::resolved_builtin_skills_dir(
             config::config_home().as_deref(),
         ) {
             Some(root) => alter_zero::llm::skill::seed_builtin_skills(&root),
             None => Vec::new(),
         };
-        let (found_skills, walk_errors) =
+        let (mut found_skills, walk_errors) =
             alter_zero::llm::skill::load_skills(&cwd, config::config_home().as_deref());
+        found_skills.extend(plugins.skills());
         skill_errors.extend(walk_errors);
         let skill_registry = alter_zero::skills::SkillRegistry::new(found_skills);
         // …and this project's saved on/off choices from `skills.json`, applied
@@ -305,8 +312,9 @@ impl<'t> Session<'t> {
                 Some(dir) => alter_zero::llm::subagent::seed_default_agents(&dir),
                 None => Vec::new(),
             };
-        let (found_agents, walk_errors) =
+        let (mut found_agents, walk_errors) =
             alter_zero::llm::subagent::load_agents(&cwd, config::config_home().as_deref());
+        found_agents.extend(plugins.agents());
         agent_errors.extend(walk_errors);
         let subagents = alter_zero::subagents::SubagentRegistry::new(found_agents);
 
@@ -320,10 +328,13 @@ impl<'t> Session<'t> {
         // how a user comes to trust a guard that isn't there.
         let hooks_path = config::user_hooks_path();
         let (user_hooks_file, hooks_error) = config::load_hooks(hooks_path.as_deref());
-        let (trust, trust_error) = super::trust::TrustState::load(
+        let (mut trust, trust_error) = super::trust::TrustState::load(
             hooks_path.map(|path| (path, user_hooks_file)),
             super::trust::load_project_layer(&cwd),
         );
+        // A plugin's hooks and servers meet the same review (docs/plugins.md
+        // *Trust*), so the review — and the manager built below — see them.
+        trust.set_plugins(super::trust::PluginLayer::of(&plugins));
 
         // The telemetry ping's report channel (docs/telemetry.md) — its own
         // `select!` source, because the worker outlives nothing but must
@@ -487,6 +498,7 @@ impl<'t> Session<'t> {
         // The `/usage` page's reads, one worker per subscription
         // (docs/usage.md).
         let (usage_tx, usage_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (plugins_tx, plugins_rx) = tokio::sync::mpsc::unbounded_channel();
         // The capability probe's own channel, so a concurrently-open `/model`
         // picker can't confuse the results (docs/reasoning.md).
         // Spawned once the startup directive is applied (`spawn_pending_probe`
@@ -595,6 +607,9 @@ impl<'t> Session<'t> {
             usage_tx,
             usage_rx,
             usage_cancel: None,
+            plugins_tx,
+            plugins_rx,
+            plugins_cancel: None,
             probe_tx,
             probe_rx,
             bg_rx,
@@ -631,6 +646,9 @@ impl<'t> Session<'t> {
                 .iter()
                 .map(|error| error.path.clone())
                 .collect(),
+            plugins,
+            plugin_paths,
+            reported_plugin_errors: std::collections::BTreeSet::new(),
             recorder,
             hist_store,
             checkpoints,
@@ -651,6 +669,9 @@ impl<'t> Session<'t> {
         session.report_hooks_error(hooks_error);
         session.report_skill_errors(&skill_errors);
         session.report_agent_errors(&agent_errors);
+        let mut plugin_problems: Vec<String> = plugins_error.into_iter().collect();
+        plugin_problems.extend(session.plugins.errors());
+        session.report_plugin_errors(plugin_problems);
         session.report_mcp_errors();
         session.report_trust_state(trust_error);
         session.report_secrets_error(secrets_error);
@@ -1076,6 +1097,7 @@ impl<'t> Session<'t> {
         // reads likewise.
         self.models.cancel_model_fetches();
         self.cancel_usage_fetch();
+        self.cancel_plugin_op();
         // Kill every background shell on the way out — the sweep is synchronous
         // (direct process-group kills), so quitting can't orphan a `ping`
         // (docs/background.md) — and cancel every subagent (their threads observe
