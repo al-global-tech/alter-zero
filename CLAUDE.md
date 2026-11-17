@@ -39,6 +39,7 @@ cargo run --release --example mem_probe     # /model parse RSS (docs/memory.md)
 cargo run --release --example link_probe    # what a link-heavy reply costs to render, both presentations (docs/links.md)
 PROVIDER=openrouter MODEL=… cargo run --example classifier_probe   # a labelled corpus through the real auto mode classifier, live: verdict, time and requests per action (docs/permissions.md)
 cargo build --example pty_oracle && scripts/pty_oracle.sh 'btop' steps.jsonl   # a program's screen in the session emulator vs tmux, cell for cell (docs/interactive-shell.md)
+cargo build && scripts/input_latency.py --load think --lead 20   # a typed key's echo under load, on a raw pty: a streaming reply, a thought, a flooding command (docs/input-latency.md)
 cargo build --release --timings && scripts/build_timings.py   # where a release build's time goes (docs/build-time.md)
 DISPLAY=:99 cargo test --test clipboard_linux -- --ignored   # the X11 paste read, under Xvfb
 (cd telemetry && node --test)               # the telemetry collector's pure half (docs/telemetry.md)

@@ -1,0 +1,111 @@
+# Input latency under load
+
+Date: 2026-11-17
+
+## The question
+
+The composer is the one part of the screen that must never wait: a key
+typed while a reply streams has to appear as fast as one typed at rest. The
+report was to check exactly that — the textarea's latency while the TUI is
+busy — stress it, and fix what makes it slow.
+
+What can make it slow follows from the loop's shape (`docs/async-rewrite.md`).
+One thread reads the keys **and** applies every streamed event **and** draws
+every frame, so a key's echo waits for
+
+1. whatever that thread is already doing — applying a reply event, a draw, the
+   loop-bottom bookkeeping (`Session::after_iteration`);
+2. the next frame slot: frames are coalesced and held at least
+   `frame::MIN_FRAME_INTERVAL` (8.3 ms, 120 fps) apart, so a key arriving
+   just after a frame waits up to that long;
+3. the draw itself — building the live region and writing the cells that
+   changed.
+
+The first and third grow with anything a frame does in proportion to what
+has **accumulated**: the conversation, a reply, a command's output, a
+thought. At rest none of that moves, so latency at rest says nothing; the
+question can only be answered under load, and after the load has run for a
+while.
+
+## The harness — `scripts/input_latency.py`
+
+A standard-library Python script that measures the real binary end to end:
+
+- It starts the app on a **raw pty** of its own size (120×40 by default) and
+  answers the startup cursor query itself (`term::query` waits on it), so
+  nothing sits between the app's writes and the measurement — no tmux, no
+  terminal emulator.
+- It types **unique marker characters** into the composer one at a time,
+  50 ms apart — Cyrillic and Armenian letters no demo reply prints — and
+  times each from the write to the moment its bytes first appear in what
+  the app paints. A marker that never appears is counted as lost.
+- It reports the median, p90, p99, worst and mean echo, and the CPU the app
+  used during the typing window (`/proc/{pid}/stat`).
+- The **load** is chosen with `--load`: `idle`; `dummy`, the offline
+  backend's markdown tour (`docs/slow-stream.md`); or one of five shapes
+  served by a **stand-in provider** on the loopback — an OpenAI-compatible
+  SSE server inside the script, configured through a stand-alone
+  `ALTER_ZERO_PROVIDERS_FILE`, so the real backend path (the request, the
+  SSE parse, the agent thread) streams it:
+  - `text` — a long markdown reply with prose, code fences and tables;
+  - `think` — reasoning deltas, one long paragraph of thought;
+  - `longline` — a reply that is one huge line of prose;
+  - `bash` — a `bash` call (`--command`, `seq 1 5000000` by default) run by
+    the real executor in a pty of its own, then a short answer;
+  - `write` — a `write` call whose content streams in (`docs/write-streaming.md`).
+
+  `--tps` sets the stand-in's pace in pieces a second (four characters a
+  piece; 1000 by default, a fast hosted model) and `--lead` how long the load
+  runs before typing starts — the costs that grow with what has accumulated
+  only show after a while.
+- `--perf FILE` records a `perf` profile of the typing window
+  (`perf report -i FILE --no-children --sort pid,sym` splits it by thread).
+- The environment is the smoke suite's (`scripts/smoke/lib.sh`): a throwaway
+  config home, sessions and skills dirs, telemetry and the update check off,
+  `master` permission mode so nothing asks.
+
+It is a probe, not a gate: wall-clock latency on a shared CI runner measures
+the runner. What it finds is pinned by unit tests that count the work a frame
+does, with a generous wall-clock gate beside them.
+
+```bash
+cargo build && scripts/input_latency.py --load think --lead 20
+cargo build --release && scripts/input_latency.py --bin target/release/alter-zero --load bash \
+  --command "yes 'a line long enough to wrap at eighty columns, printed as fast as it can' | head -n 3000000" --lead 3
+```
+
+## What it found
+
+A release build on a 4-core VM, 120×40, 100 keys 50 ms apart; the stand-in
+loads at 1000 pieces a second. Milliseconds from a key's write to its echo.
+
+| Load | Median | p90 | p99 | Worst | CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| idle | 1.7 | 2.0 | 3.3 | 3.7 | 1% |
+| `dummy` — the markdown tour, 10 ms a piece | 4.4 | 7.5 | 8.7 | 18.7 | 3% |
+| `text` — 20 s into a long reply | 5.1 | 7.6 | 8.4 | 8.7 | 20% |
+| `write` — 3 s into a streamed write | 4.8 | 8.7 | 10.0 | 11.2 | 24% |
+| `longline` — 20 s into one huge line | 8.0 | 11.2 | 12.9 | 13.0 | 53% |
+| `think` — 20 s into one long paragraph | **23.8** | 33.8 | 55.5 | **60.6** | 103% |
+| `bash` — a command flooding long lines | **124.1** | 168.5 | 227.5 | **244.8** | 203% |
+
+Streaming a reply — the case the report was about — holds: the echo stays
+inside a frame and a half, and what it waits on is the frame slot (row 2).
+A long conversation behind it changes nothing, nor does a long draft in the
+composer (on the debug build, a 400-turn rollout resumed with `--resume`
+measured the same as a fresh session, and a 4,000-character draft added half
+a millisecond at rest).
+
+Two loads do not hold, and they have one shape: **work per frame in
+proportion to what has accumulated**, on the thread that echoes keys. Both
+get worse the longer they run.
+
+- **A command flooding output.** The running command's cell measured every
+  line the command had printed, on every build — several builds a frame — to
+  show its last four rows and count the ones above them. A profile of the
+  typing window puts the loop thread's time almost entirely in
+  `WrapMode::rows` and the grapheme iterator under it. The second busy core is
+  the pty monitor thread folding the flood, which the loop never waits on.
+- **A model thinking in one long paragraph.** The live thinking block wrapped
+  the newest paragraph whole on every build, to keep three rows of it.
+  The profile: `live_reasoning_lines` → `WrapMode::scan_hanging`.
