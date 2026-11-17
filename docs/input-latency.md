@@ -58,6 +58,10 @@ A standard-library Python script that measures the real binary end to end:
   piece; 1000 by default, a fast hosted model) and `--lead` how long the load
   runs before typing starts — the costs that grow with what has accumulated
   only show after a while.
+- `--overlay` measures the Ctrl+O transcript instead of the composer (below),
+  and `--recall HISTORY` starts from an input-history file's newest entry
+  recalled into the composer with ↑, the way a long message sent earlier
+  comes back to be edited.
 - `--perf FILE` records a `perf` profile of the typing window
   (`perf report -i FILE --no-children --sort pid,sym` splits it by thread).
 - The environment is the smoke suite's (`scripts/smoke/lib.sh`): a throwaway
@@ -94,7 +98,10 @@ inside a frame and a half, and what it waits on is the frame slot (row 2).
 A long conversation behind it changes nothing, nor does a long draft in the
 composer (on the debug build, a 400-turn rollout resumed with `--resume`
 measured the same as a fresh session, and a 4,000-character draft added half
-a millisecond at rest).
+a millisecond at rest). The textarea re-wraps the whole draft on an edit, so
+the one draft that costs is a long message recalled to be edited: a
+143 KB message brought back with ↑ adds about 1.3 ms to each key (release
+build), which is left alone.
 
 Two loads do not hold, and they have one shape: **work per frame in
 proportion to what has accumulated**, on the thread that echoes keys. Both

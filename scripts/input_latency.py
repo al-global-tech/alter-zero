@@ -301,6 +301,33 @@ def type_markers(term, count, interval, offset):
         return [s * 1e3 for s in term.echoes[first:]], lost
 
 
+# A word only the first message carries: on screen only while the Ctrl+O
+# transcript shows its top.
+TOP_MARK = "zqxjtopmark"
+
+
+def page_to_top(term, count):
+    """Open Ctrl+O, then `count` times: Home, timed until the transcript's top
+    paints; End, back to following the load."""
+    term.write(b"\x0f")  # Ctrl+O
+    term.wait_quiet(0.3, 3)
+    latencies, lost = [], 0
+    for _ in range(count):
+        since = len(term.buf)
+        sent = time.perf_counter()
+        term.write(b"\x1b[H")  # Home
+        end = time.time() + 2.0
+        while time.time() < end and not term.seen(TOP_MARK.encode(), since):
+            time.sleep(0.0005)
+        if term.seen(TOP_MARK.encode(), since):
+            latencies.append((time.perf_counter() - sent) * 1e3)
+        else:
+            lost += 1
+        term.write(b"\x1b[F")  # End
+        time.sleep(0.15)
+    return latencies, lost
+
+
 def report(name, latencies, lost, cpu_seconds, wall, note=""):
     if not latencies:
         print(f"{name:<12} no echoes ({lost} lost)")
@@ -340,6 +367,11 @@ def main():
     ap.add_argument("--lead", type=float, default=0.0,
                     help="seconds of load before typing starts")
     ap.add_argument("--resume", help="a rollout file to --resume first")
+    ap.add_argument("--recall", metavar="HISTORY",
+                    help="an input-history file whose newest entry ↑ recalls into the composer first")
+    ap.add_argument("--overlay", action="store_true",
+                    help="time the Ctrl+O transcript instead: Home pressed while it follows "
+                         "the load, until the transcript's top is on screen")
     ap.add_argument("--perf", metavar="FILE", help="perf record the typing window into FILE")
     args = ap.parse_args()
 
@@ -356,7 +388,7 @@ def main():
         "ALTER_ZERO_SESSIONS_DIR": os.path.join(tmp, "sessions"),
         "ALTER_ZERO_SKILLS_DIR": os.path.join(tmp, "skills"),
         "ALTER_ZERO_AGENTS_DIR": os.path.join(tmp, "agents"),
-        "ALTER_ZERO_HISTORY_FILE": "/dev/null",
+        "ALTER_ZERO_HISTORY_FILE": os.path.abspath(args.recall) if args.recall else "/dev/null",
         "ALTER_ZERO_CHECKPOINTS": "0",
         "ALTER_ZERO_PROJECT_CONFIG": "0",
         "ALTER_ZERO_PROJECT_DOC_MAX_BYTES": "0",
@@ -395,9 +427,15 @@ def main():
         print(f"# {os.path.basename(argv[0])} {args.cols}x{args.rows} load={args.load} "
               f"keys={args.keys} every {int(args.interval * 1000)} ms lead={args.lead}s "
               f"rss={term.rss_mb()} MB")
+        if args.recall:
+            term.write(b"\x1b[A")  # ↑: the newest entry into the composer
+            term.wait_quiet(0.5, 30)
+            term.write(b"\x1b[F")  # End: the caret after the recalled text
+            term.wait_quiet(0.5, 30)
         since = len(term.buf)
         if args.load != "idle":
-            term.type_slowly("stream some markdown" if args.load == "dummy" else "go")
+            prompt = "stream some markdown" if args.load == "dummy" else "go"
+            term.type_slowly(f"{prompt} {TOP_MARK}" if args.overlay else prompt)
             time.sleep(0.3)
             term.write(b"\r")
             started = b"Considering" if args.load == "think" else (
@@ -415,7 +453,10 @@ def main():
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.3)
         cpu0, wall0 = term.cpu_ticks(), time.time()
-        latencies, lost = type_markers(term, args.keys, args.interval, 0)
+        if args.overlay:
+            latencies, lost = page_to_top(term, args.keys)
+        else:
+            latencies, lost = type_markers(term, args.keys, args.interval, 0)
         wall = time.time() - wall0
         cpu = (term.cpu_ticks() - cpu0) / os.sysconf("SC_CLK_TCK")
         if recorder:
