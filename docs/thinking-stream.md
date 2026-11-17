@@ -106,8 +106,8 @@ strip's sizing, its paint, the cursor's seat), to keep three rows of it. The
 cost grew with every token on the loop thread that also echoes keys.
 Measured on a raw pty against a stand-in provider streaming a thousand
 tokens a second (`docs/input-latency.md`), twenty seconds
-into a thought of one paragraph a typed key's echo had a **median of 21 ms
-and a worst of 33 ms in a release build** (33 ms and 58 ms in the debug
+into a thought of one paragraph a typed key's echo had a **median of 24 ms
+and a worst of 61 ms in a release build** (33 ms and 58 ms in the debug
 build), with the loop thread saturated.
 
 Greedy wrapping only looks ahead **within a word**: whether a word too wide

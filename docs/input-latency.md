@@ -163,3 +163,44 @@ line through the markdown renderer and the highlighter — on each refresh.
 Fixed by keeping the reply's final rows between refreshes —
 `docs/tool-view-performance.md` *A streaming reply under the pager*.
 
+## After
+
+The same survey on a release build of the fixes, same machine, same loads
+(before → after; milliseconds, then CPU):
+
+| Load | Median | p99 | Worst | CPU |
+| --- | ---: | ---: | ---: | ---: |
+| idle | 1.7 → 1.5 | 3.3 → 2.3 | 3.7 → 4.8 | 1% → 0% |
+| `dummy` — the markdown tour | 4.4 → 1.5 | 8.7 → 2.0 | 18.7 → 2.0 | 3% → 3% |
+| `text` — 20 s into a long reply | 5.1 → 1.1 | 8.4 → 1.8 | 8.7 → 1.8 | 20% → 17% |
+| `write` — a streamed write | 4.8 → 2.1 | 10.0 → 4.2 | 11.2 → 4.5 | 24% → 20% |
+| `longline` — one huge line | 8.0 → 4.2 | 12.9 → 7.2 | 13.0 → 7.3 | 53% → 49% |
+| `think` — one long paragraph | **23.8 → 1.4** | 55.5 → 2.1 | 60.6 → 2.3 | 103% → 14% |
+| `bash` — a flooding command | **124.1 → 2.4** | 227.5 → 3.8 | 244.8 → 5.4 | 203% → 112% |
+| Ctrl+O on `text` | **120.9 → 1.8** | 153.7 → 2.5 | 153.7 → 2.5 | 109% → 18% |
+| Ctrl+O on `think` | 8.2 → 4.2 | 11.5 → 8.8 | 11.5 → 8.8 | 59% → 49% |
+| Ctrl+O on `bash` | 2.4 → 2.4 | 8.7 → 11.2 | 8.7 → 11.2 | 111% → 111% |
+
+A key now echoes in about the same time whatever is streaming, and the
+loads that grew with what they had accumulated no longer grow. The CPU left
+under the flood is the pty monitor thread's, below.
+
+## What is left, and why
+
+- **One huge line of prose** (`longline`) costs its length per frame while
+  it streams: the strip's preview renders the whole trailing line, since an
+  emphasis marker arriving later restyles text already wrapped. That is a
+  known linear bound, pinned by
+  `the_strip_redraw_stays_inside_a_frame_on_a_huge_prose_line` rather than
+  engineered away (`docs/long-lines.md`); twenty seconds of it kept the echo
+  inside 13 ms.
+- **An open thought under Ctrl+O** is wrapped whole per refresh
+  (`reasoning_live_full_lines`), 8 ms at the median and half a core at a
+  thousand pieces a second; the pager has no row budget, so all of it is
+  shown, and it is not the first cell of the tail, where the reply's kept
+  rows live.
+- **The pty monitor thread** keeps a core busy folding a command that floods
+  output, off the loop, which never waits on it.
+- **A long draft** re-wraps on every edit — 1.3 ms a key for a 143 KB
+  message recalled with ↑.
+

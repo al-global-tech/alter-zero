@@ -111,8 +111,8 @@ moves the signature. With Ctrl+O open, a long answer made each refresh cost
 all of it on the loop thread, and the pager answered keys late:
 `scripts/input_latency.py --overlay` (`docs/input-latency.md`) times Home
 until the transcript's top paints, and twenty seconds into a long markdown
-reply streamed at a thousand pieces a second it took a **median of 125 ms and
-a worst of 190 ms** in a release build, the loop at a full core.
+reply streamed at a thousand pieces a second it took a **median of 121 ms and
+a worst of 154 ms** in a release build, the loop at a full core.
 
 The reply is streamed text, which `StreamRender` already renders
 incrementally for the inline view: the rows of every complete source line are

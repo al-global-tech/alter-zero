@@ -374,8 +374,8 @@ above the four the window shows. A command that prints for minutes — a
 verbose build, a test suite, a `grep -r` over a big tree — made a frame cost
 more with every line, on the loop thread that also echoes keys. Measured on
 a raw pty against a stand-in provider whose `bash` call floods long lines
-(`docs/input-latency.md`), a typed key's echo had a **median of 117 ms and a
-worst of 203 ms in a release build**, two cores busy.
+(`docs/input-latency.md`), a typed key's echo had a **median of 124 ms and a
+worst of 245 ms in a release build**, two cores busy.
 
 None of that work was needed. The part of the output before the live rows
 only grows while the call runs: a screen update appends what scrolled out

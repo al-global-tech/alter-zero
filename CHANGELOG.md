@@ -119,7 +119,7 @@ release heading when a version is cut.
   so the longer a verbose build or test run went on, the slower each frame
   got, and every key typed meanwhile waited behind it. Under a command
   printing long lines as fast as it could, a typed key took a median of
-  117 ms to appear. Each line is now measured once, as it scrolls past, and
+  124 ms to appear. Each line is now measured once, as it scrolls past, and
   the same key appears in a few milliseconds. A grouped search's
   `(12s · 34 lines)` count works the same way (`docs/tool-streaming.md`).
 
@@ -127,7 +127,7 @@ release heading when a version is cut.
   block re-wrapped the model's newest paragraph on every frame to show its
   last three rows, and a model that thinks in one long paragraph made that
   the whole thought, so typing slowed the longer it thought: twenty seconds
-  into a fast model's think, a typed key took a median of 21 ms to appear,
+  into a fast model's think, a typed key took a median of 24 ms to appear,
   with a core fully busy. Rows that can no longer change are kept now, and
   a frame wraps only what arrived since the last one
   (`docs/thinking-stream.md`).
