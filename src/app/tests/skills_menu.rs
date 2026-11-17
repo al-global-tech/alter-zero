@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 fn meta(name: &str, description: &str) -> SkillMetadata {
     SkillMetadata {
+        plugin: None,
         name: name.to_string(),
         description: description.to_string(),
         dir: PathBuf::from("/skills").join(name),

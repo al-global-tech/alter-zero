@@ -258,6 +258,7 @@ pub fn discover_skills(roots: &[PathBuf]) -> (Vec<SkillMetadata>, Vec<SkillError
                         continue;
                     }
                     skills.push(SkillMetadata {
+                        plugin: None,
                         name: parsed.name,
                         description: parsed.description,
                         dir,

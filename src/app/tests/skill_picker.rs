@@ -7,6 +7,7 @@ use crate::skills::SkillMetadata;
 /// A minimal discovered skill for the picker tests.
 fn skill(name: &str, description: &str) -> SkillMetadata {
     SkillMetadata {
+        plugin: None,
         name: name.to_string(),
         description: description.to_string(),
         dir: std::path::PathBuf::from("/skills").join(name),

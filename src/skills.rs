@@ -89,8 +89,24 @@ pub struct SkillMetadata {
     /// The skill's own directory: the body's `Base directory` header and the
     /// `${…SKILL_DIR}` expansion.
     pub dir: PathBuf,
-    /// The `SKILL.md` itself.
+    /// The `SKILL.md` itself — or, for a plugin's command, its `.md` file.
     pub path: PathBuf,
+    /// The plugin it came from, `None` for a standalone skill
+    /// (`docs/plugins.md`).
+    pub plugin: Option<SkillOrigin>,
+}
+
+/// Where a plugin's skill or command comes from — what its body's plugin
+/// placeholders expand to, and whether it is a command (a lone `.md` whose
+/// frontmatter is optional, loaded by its file rather than its folder).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillOrigin {
+    /// The plugin's root: `${CLAUDE_PLUGIN_ROOT}` / `${PLUGIN_ROOT}`.
+    pub root: PathBuf,
+    /// Its data folder: `${CLAUDE_PLUGIN_DATA}` / `${PLUGIN_DATA}`.
+    pub data: PathBuf,
+    /// A `commands/*.md` file rather than a `SKILL.md`.
+    pub command: bool,
 }
 
 /// A `SKILL.md` that could not be read, parsed, or validated. Collected
@@ -838,6 +854,7 @@ mod tests {
 
     fn meta(name: &str, description: &str) -> SkillMetadata {
         SkillMetadata {
+            plugin: None,
             name: name.to_string(),
             description: description.to_string(),
             dir: PathBuf::from("/skills").join(name),

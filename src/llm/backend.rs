@@ -2688,6 +2688,7 @@ mod tests {
         // on a dead end. One rule, read by the launch that sends it and the
         // view that shows it.
         let skills = crate::skills::SkillRegistry::new(vec![crate::skills::SkillMetadata {
+            plugin: None,
             name: "dataviz".to_string(),
             description: "Charts.".to_string(),
             dir: std::path::PathBuf::from("/skills/dataviz"),
@@ -2826,6 +2827,7 @@ mod tests {
         // tools at all, so attaching to one must be a no-op rather than a
         // spec that rides a request whose `tools` array is empty.
         let registry = crate::skills::SkillRegistry::new(vec![crate::skills::SkillMetadata {
+            plugin: None,
             name: "commit".to_string(),
             description: "d".to_string(),
             dir: std::path::PathBuf::from("/s/commit"),
@@ -2853,6 +2855,7 @@ mod tests {
         // name and reading the names back out of the error. Listing and tool
         // set travel together, on every surface (`docs/skills.md`).
         let registry = crate::skills::SkillRegistry::new(vec![crate::skills::SkillMetadata {
+            plugin: None,
             name: "commit".to_string(),
             description: "Write a commit message".to_string(),
             dir: std::path::PathBuf::from("/s/commit"),
