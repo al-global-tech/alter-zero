@@ -127,8 +127,8 @@ wrap. Each view's tests walk its states through one shared assertion
 
 ## A picker's page
 
-The search-line pickers — `/model`, `/settings`, `/skills`, `/theme`,
-`/mascot`, `/spinner` — and `/login`'s pages are one shape, so the eye finds
+The search-line pickers — `/model`, `/settings`, `/skills`, `/plugins`,
+`/theme`, `/mascot`, `/spinner` — and `/login`'s pages are one shape, so the eye finds
 the same thing in the same place on every one (`model_view`'s
 `picker_header`, `picker_page`, `marked_row_head`, `list_counter_line`):
 
@@ -278,7 +278,10 @@ ladder with that title row as its anchor (`docs/context-usage.md`), and
 highlighted one to its fullest limit — `/donate`'s accordion — then folds
 its title and subtitle into one row with how fresh the numbers are, and
 ends on the compact pages' ladder, one folded row per subscription windowed
-around the highlight under that title row (`docs/usage.md`). The `AskUserQuestion` modal walks the same kind of
+around the highlight under that title row (`docs/usage.md`), and the
+`/plugins` list, the family's ladder with its tab strip kept beside the
+search line on every compact rung — the last thing shed but the search line
+itself (`docs/plugins.md`). The `AskUserQuestion` modal walks the same kind of
 ladder (`docs/ask.md`): its options' descriptions yield, then its rows
 window around the selection, and its chip strip of question tabs goes last,
 codex's tabs-stay-longest order. `smoke.sh` Phase 139 opens them on a
@@ -287,8 +290,8 @@ codex's tabs-stay-longest order. `smoke.sh` Phase 139 opens them on a
 ## Scope — which views flow
 
 - **Flow + bottom anchor**: every content-driven framed view — the browsing
-  menus (`/mcp`, `/hooks`, the startup review, `/donate`, `/export`, `/context`, `/usage`, `/secrets`) *and* the windowed pickers (`/model`,
-  `/login`, `/settings`, `/skills`), all of them line builders now
+  menus (`/mcp`, `/hooks`, the startup review, `/donate`, `/export`, `/context`, `/usage`, `/secrets`, `/plugins`' detail and remove pages) *and* the windowed pickers (`/model`,
+  `/login`, `/settings`, `/skills`, the `/plugins` list), all of them line builders now
   (`*_view_lines` / `key_onboarding_lines`, their heights the built line
   count). Their content is **static per state**: it changes only on a user
   keystroke, so the frozen rows in scrollback can never go stale between

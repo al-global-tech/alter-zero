@@ -14,6 +14,29 @@ release heading when a version is cut.
 
 ### Added
 
+- **`/plugins` installs plugins from Claude Code and Codex marketplaces,
+  and the Agent Plugins standard.** A plugin bundles skills, slash-command
+  prompts, subagent types, hooks and MCP servers so they install, switch on
+  and off, and uninstall as one thing. All three formats load: an Agent
+  Plugins `plugin.json` (agent-plugins.org), a Codex `.codex-plugin`, a
+  Claude Code `.claude-plugin` or a Claude Code plugin with no manifest at
+  all. The page has a tab per marketplace beside `All` and `Installed`, a
+  search line, a row per plugin with its state, and a detail page that says
+  what a plugin brings before you install it. Add a marketplace on the
+  `+ Add` tab by typing `owner/repo`, a git URL or a local folder, or pick
+  one of the two public catalogs it suggests; Ctrl+U updates a git
+  marketplace and Ctrl+R removes one, with its plugins. A plugin's skills,
+  commands and agents are namespaced by its name (`code-review:review`), so
+  nothing you wrote is ever shadowed, and its MCP servers keep the
+  `mcp__plugin_…` tool names Claude Code plugins are written against.
+  Nothing in a plugin runs unseen: installing one with hooks or servers
+  opens the same review as a project's, showing every command in full, and
+  a hook runs only once trusted, a server only once enabled. Changes take
+  effect at once, with no restart. Marketplaces and installs are kept in
+  `~/.alter-zero/plugins.json` and `~/.alter-zero/plugins/`;
+  `ALTER_ZERO_PLUGINS=0` turns plugins off for a run. See
+  [plugins](docs/plugins.md).
+
 - **`/model` opens on the lists it already has, and Ctrl+R refreshes
   them.** The picker used to ask every configured provider for its model
   list on every open, so each one began on `Loading models…`, for a second
