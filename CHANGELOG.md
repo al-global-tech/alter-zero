@@ -106,6 +106,16 @@ release heading when a version is cut.
 
 ### Fixed
 
+- **Typing stays instant while a command floods its output.** The running
+  command's cell measured everything the command had printed on every
+  frame, just to show its last four rows and say how many sit above them,
+  so the longer a verbose build or test run went on, the slower each frame
+  got, and every key typed meanwhile waited behind it. Under a command
+  printing long lines as fast as it could, a typed key took a median of
+  117 ms to appear. Each line is now measured once, as it scrolls past, and
+  the same key appears in a few milliseconds. A grouped search's
+  `(12s · 34 lines)` count works the same way (`docs/tool-streaming.md`).
+
 - **MCP servers behind a gateway that refuses unnamed clients now connect.**
   Requests to a remote MCP server carried no `User-Agent`, and a gateway's
   stock firewall rules turn such a request away before the server sees it.

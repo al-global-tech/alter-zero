@@ -321,6 +321,8 @@ impl WrapMode {
     /// together). This is what a `+N lines` hint counts: rows the reader would
     /// see, not source lines (`docs/long-lines.md`).
     pub(super) fn rows(self, text: &str, width: u16) -> usize {
+        #[cfg(test)]
+        ROWS_SCANS.with(|scans| scans.set(scans.get() + 1));
         if width == 0 {
             return text.split('\n').count();
         }
@@ -330,6 +332,21 @@ impl WrapMode {
         }
         n
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many texts [`WrapMode::rows`] has measured on this thread — the
+    /// test hook that pins a renderer's *cost* by counting it, as
+    /// `queued_builds` does for the pending rows' memo.
+    static ROWS_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts [`WrapMode::rows`] has measured on this thread so far.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn rows_scans() -> u64 {
+    ROWS_SCANS.with(std::cell::Cell::get)
 }
 
 /// Whether the word opening at byte `bp` fills the current row from where it

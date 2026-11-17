@@ -106,6 +106,8 @@ get worse the longer they run.
   typing window puts the loop thread's time almost entirely in
   `WrapMode::rows` and the grapheme iterator under it. The second busy core is
   the pty monitor thread folding the flood, which the loop never waits on.
+  Fixed by counting each line once, as it settles — `docs/tool-streaming.md`
+  *A flood costs what it adds*.
 - **A model thinking in one long paragraph.** The live thinking block wrapped
   the newest paragraph whole on every build, to keep three rows of it.
   The profile: `live_reasoning_lines` → `WrapMode::scan_hanging`.
