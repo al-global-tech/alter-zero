@@ -121,6 +121,30 @@ get worse the longer they run.
   Fixed by keeping the rows a later delta cannot change —
   `docs/thinking-stream.md` *A long thought costs what it adds*.
 
+### Keys skip the frame floor
+
+With those costs gone, what a stream still added to a key's echo was the
+frame slot (item 2 above). Frames are held at least `MIN_FRAME_INTERVAL`
+apart so a stream's events — a reply's chunks, a command's output, the
+status line's 32 ms animation — coalesce into one draw a slot, and a key that
+landed just after a frame waited for the next one: a median of 4.4 ms
+streaming the dummy's tour against 1.7 ms at rest, the difference spread
+evenly over a slot (p90 7.5, p99 8.7).
+
+A key is not one of many events to coalesce: a person types a few dozen a
+second at most. So a key's and a paste's frame request is an **input**
+request (`FrameRequester::schedule_input_frame`), which
+`FrameRateLimiter::deadline` lets through when asked, while every other
+request still waits for its slot. The frame a key draws counts as the last
+one, so the stream's next frame is held a slot past it, and typing adds at
+most its own rate to the frame rate. The paste-burst's relaxed frames are
+untouched, so a fast run of characters still coalesces.
+
+On the debug build a key typed while the dummy's tour streams now echoes in a
+**median of 1.6 ms and a worst of 4.3 ms**, and during a long reply at 1000
+pieces a second in **1.2 ms and 2.1 ms** — as fast as at rest.
+`an_input_request_skips_the_frame_floor` pins the rule.
+
 ### Under the Ctrl+O transcript
 
 `--overlay` measures the pager instead of the composer: it opens Ctrl+O once

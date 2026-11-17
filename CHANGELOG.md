@@ -106,6 +106,13 @@ release heading when a version is cut.
 
 ### Fixed
 
+- **A key typed while a reply streams appears as fast as one typed at
+  rest.** Every frame, the echo of a typed key included, waited for the next
+  of the 120 a second the screen is drawn at, so typing during a reply
+  echoed in about 4.5 ms against under 2 ms at rest. A key or a paste is now
+  drawn the moment it arrives, while the reply's own frames still keep
+  their pace (`docs/input-latency.md`).
+
 - **Typing stays instant while a command floods its output.** The running
   command's cell measured everything the command had printed on every
   frame, just to show its last four rows and say how many sit above them,

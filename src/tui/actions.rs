@@ -645,7 +645,9 @@ impl Session<'_> {
             View::ToolOutput | View::ContextDebug => {}
         }
         self.burst.reset();
-        self.frame.schedule_frame();
+        // A paste is the user's own input, drawn at once like a key
+        // (docs/input-latency.md *Keys skip the frame floor*).
+        self.frame.schedule_input_frame();
     }
 
     /// Esc-Esc backtrack confirmed: history is already truncated to the chosen

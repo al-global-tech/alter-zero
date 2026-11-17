@@ -947,7 +947,11 @@ itself and never queries the cursor.)
 
 Rendering is **tick-driven**: every state change calls `frame.schedule_frame()`,
 and the scheduler coalesces a burst of those into a single draw, rate-limited to
-120 fps (`MIN_FRAME_INTERVAL` = 8.33 ms). A paste / fast-type run is recognised by
+120 fps (`MIN_FRAME_INTERVAL` = 8.33 ms) — except a key the user pressed or a
+paste, whose `schedule_input_frame` request is drawn when asked, past the floor:
+a keystroke is not one of many events to coalesce, and holding its echo for the
+next slot is what made typing during a reply slower than at rest
+(`docs/input-latency.md` *Keys skip the frame floor*). A paste / fast-type run is recognised by
 `PasteBurst`, so its characters request *relaxed* frames (`schedule_frame_in` — no
 immediate demand per key); the rate-limit floor is what coalesces the run into a
 few repaints (the scheduler keeps the soonest pending deadline, codex's

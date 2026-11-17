@@ -51,6 +51,36 @@ impl FrameRateLimiter {
     pub fn mark_emitted(&mut self, at: Instant) {
         self.last_emitted_at = Some(at);
     }
+
+    /// The earliest `request` may be emitted: an [`input`](FrameRequest::input)
+    /// request when asked, anything else no sooner than the floor
+    /// ([`clamp_deadline`](Self::clamp_deadline)).
+    ///
+    /// The floor exists to coalesce a stream's events — a reply's chunks, a
+    /// command's output, the status line's animation — into one draw a slot.
+    /// A key the user pressed is not one of many: a person types a few dozen a
+    /// second at most, and holding each echo for the next slot is what made
+    /// typing during a reply slower than at rest (`docs/input-latency.md`
+    /// *Keys skip the frame floor*). The frame it draws still counts as the
+    /// last one, so the stream's next frame waits its slot after it.
+    #[must_use]
+    pub fn deadline(&self, request: FrameRequest) -> Instant {
+        if request.input {
+            request.at
+        } else {
+            self.clamp_deadline(request.at)
+        }
+    }
+}
+
+/// One redraw request: when it is wanted, and whether it is the user's own
+/// input, which [`FrameRateLimiter::deadline`] does not hold to the floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameRequest {
+    /// The earliest the frame is wanted.
+    pub at: Instant,
+    /// A key the user pressed, or a paste: drawn when asked.
+    pub input: bool,
 }
 
 /// Fold a newly-requested (already clamped) `deadline` into the `pending` one,
@@ -71,7 +101,7 @@ pub fn soonest(pending: Option<Instant>, deadline: Instant) -> Instant {
 /// [`schedule_frame`]: FrameRequester::schedule_frame
 #[derive(Debug, Clone)]
 pub struct FrameRequester {
-    tx: UnboundedSender<Instant>,
+    tx: UnboundedSender<FrameRequest>,
 }
 
 impl FrameRequester {
@@ -79,7 +109,23 @@ impl FrameRequester {
     pub fn schedule_frame(&self) {
         // The scheduler outlives every requester, so a send only fails during
         // shutdown — nothing left to draw, so dropping the request is correct.
-        let _ = self.tx.send(Instant::now());
+        let _ = self.tx.send(FrameRequest {
+            at: Instant::now(),
+            input: false,
+        });
+    }
+
+    /// Request a redraw for a key the user just pressed (or a paste): drawn at
+    /// once, past the frame floor ([`FrameRateLimiter::deadline`]). The run of a
+    /// paste-burst still asks for relaxed frames ([`schedule_frame_in`]), so a
+    /// fast run coalesces as before.
+    ///
+    /// [`schedule_frame_in`]: FrameRequester::schedule_frame_in
+    pub fn schedule_input_frame(&self) {
+        let _ = self.tx.send(FrameRequest {
+            at: Instant::now(),
+            input: true,
+        });
     }
 
     /// Request a redraw no sooner than `after` from now — a *relaxed* request
@@ -89,13 +135,16 @@ impl FrameRequester {
     /// else already asked for — it only avoids piling immediate demands on the
     /// rate limiter (see [`crate::paste`] and `run_scheduler`).
     pub fn schedule_frame_in(&self, after: Duration) {
-        let _ = self.tx.send(Instant::now() + after);
+        let _ = self.tx.send(FrameRequest {
+            at: Instant::now() + after,
+            input: false,
+        });
     }
 }
 
 /// Create a [`FrameRequester`] and the receiver its [`run_scheduler`] consumes.
 #[must_use]
-pub fn channel() -> (FrameRequester, UnboundedReceiver<Instant>) {
+pub fn channel() -> (FrameRequester, UnboundedReceiver<FrameRequest>) {
     let (tx, rx) = unbounded_channel();
     (FrameRequester { tx }, rx)
 }
@@ -108,7 +157,10 @@ pub fn channel() -> (FrameRequester, UnboundedReceiver<Instant>) {
 /// The timing is real, so this is exercised by `scripts/smoke.sh`; the pure
 /// decisions it leans on ([`FrameRateLimiter::clamp_deadline`], [`soonest`]) are
 /// unit-tested above.
-pub async fn run_scheduler(mut req_rx: UnboundedReceiver<Instant>, draw_tx: UnboundedSender<()>) {
+pub async fn run_scheduler(
+    mut req_rx: UnboundedReceiver<FrameRequest>,
+    draw_tx: UnboundedSender<()>,
+) {
     let mut limiter = FrameRateLimiter::new();
     let mut pending: Option<Instant> = None;
     loop {
@@ -118,11 +170,11 @@ pub async fn run_scheduler(mut req_rx: UnboundedReceiver<Instant>, draw_tx: Unbo
         tokio::select! {
             requested = req_rx.recv() => {
                 match requested {
-                    // Fold the (rate-limit-clamped) request into the pending
-                    // deadline, keeping the soonest, and re-loop to re-arm the sleep.
+                    // Fold the request — rate-limit-clamped unless it is the
+                    // user's own input — into the pending deadline, keeping the
+                    // soonest, and re-loop to re-arm the sleep.
                     Some(requested) => {
-                        let clamped = limiter.clamp_deadline(requested);
-                        pending = Some(soonest(pending, clamped));
+                        pending = Some(soonest(pending, limiter.deadline(requested)));
                     }
                     None => break, // all requesters dropped → nothing more to draw
                 }
@@ -173,6 +225,34 @@ mod tests {
         // Requested well past the interval — no need to delay it.
         let requested = base + Duration::from_millis(20);
         assert_eq!(limiter.clamp_deadline(requested), requested);
+    }
+
+    #[test]
+    fn an_input_request_skips_the_frame_floor() {
+        // A key the user pressed is drawn when asked: the floor exists to
+        // coalesce a stream's events, and holding a keystroke's echo for the
+        // next slot is what made typing during a reply slower than at rest
+        // (docs/input-latency.md).
+        let mut limiter = FrameRateLimiter::new();
+        let base = Instant::now();
+        limiter.mark_emitted(base);
+        let requested = base + Duration::from_millis(2);
+        assert_eq!(
+            limiter.deadline(FrameRequest {
+                at: requested,
+                input: true
+            }),
+            requested,
+            "a keystroke's frame is not held to the floor"
+        );
+        assert_eq!(
+            limiter.deadline(FrameRequest {
+                at: requested,
+                input: false
+            }),
+            base + MIN_FRAME_INTERVAL,
+            "anything else still is"
+        );
     }
 
     #[test]
